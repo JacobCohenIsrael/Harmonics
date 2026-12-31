@@ -1,0 +1,44 @@
+# Machine configuration, project profiles and runtime state
+.env
+.env.*
+!.env.example
+.harmonics/
+private/
+*.private.*
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.toml
+compose.override.*
+project.json
+publication.json
+board.json
+trello-board.json
+snapshots/
+screenshots/
+evidence/
+logs/
+*.log
+*.err
+*.db
+*.sqlite*
+*.jsonl
+*.har
+# Credentials
+.secrets
+.credentials
+secrets/
+credentials/
+credentials*.json
+auth.json
+*.pem
+*.p12
+*.pfx
+*.key
+# Development artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store
+Thumbs.db

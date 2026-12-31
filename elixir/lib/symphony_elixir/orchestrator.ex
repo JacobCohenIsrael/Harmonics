@@ -33,6 +33,7 @@ defmodule SymphonyElixir.Orchestrator do
       :poll_check_in_progress,
       :tick_timer_ref,
       :tick_token,
+      :board,
       task_supervisor: SymphonyElixir.TaskSupervisor,
       running: %{},
       completed: MapSet.new(),
@@ -69,7 +70,7 @@ defmodule SymphonyElixir.Orchestrator do
           codex_rate_limits: nil
         }
 
-        run_terminal_workspace_cleanup()
+        unless Tracker.observer(config.tracker), do: run_terminal_workspace_cleanup()
         state = schedule_tick(state, 0)
 
         {:ok, state}
@@ -117,7 +118,7 @@ defmodule SymphonyElixir.Orchestrator do
 
   def handle_info(:run_poll_cycle, state) do
     state = refresh_runtime_config(state)
-    state = maybe_dispatch(state)
+    state = poll_tracker(state, Config.settings!().tracker)
     state = schedule_tick(state, state.poll_interval_ms)
     state = %{state | poll_check_in_progress: false}
 
@@ -190,8 +191,15 @@ defmodule SymphonyElixir.Orchestrator do
   def handle_info({:retry_issue, issue_id, retry_token}, state) do
     result =
       case pop_retry_attempt_state(state, issue_id, retry_token) do
-        {:ok, attempt, metadata, state} -> handle_retry_issue(state, issue_id, attempt, metadata)
-        :missing -> {:noreply, state}
+        {:ok, attempt, metadata, state} ->
+          if Tracker.observer(Config.settings!().tracker) do
+            {:noreply, release_issue_claim(state, issue_id)}
+          else
+            handle_retry_issue(state, issue_id, attempt, metadata)
+          end
+
+        :missing ->
+          {:noreply, state}
       end
 
     notify_dashboard()
@@ -251,6 +259,19 @@ defmodule SymphonyElixir.Orchestrator do
       worker_host: Map.get(running_entry, :worker_host),
       workspace_path: Map.get(running_entry, :workspace_path)
     })
+  end
+
+  defp poll_tracker(state, settings) do
+    case Tracker.observer(settings) do
+      nil ->
+        maybe_dispatch(%{state | board: nil})
+
+      adapter ->
+        case adapter.read_only_snapshot(settings) do
+          {:ok, board} -> %{state | board: board}
+          {:error, reason} -> %{state | board: %{error: reason}}
+        end
+    end
   end
 
   defp maybe_dispatch(%State{} = state) do
@@ -1471,6 +1492,7 @@ defmodule SymphonyElixir.Orchestrator do
 
     {:reply,
      %{
+       board: state.board,
        running: running,
        retrying: retrying,
        blocked: blocked,

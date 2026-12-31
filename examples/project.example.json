@@ -1,0 +1,8 @@
+{
+  "provider": "trello",
+  "connection": "mcp",
+  "scope": {
+    "board_id": "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "workspace_id": "bbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

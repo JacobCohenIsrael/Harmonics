@@ -78,6 +78,45 @@ defmodule SymphonyElixirWeb.DashboardLive do
           </p>
         </section>
       <% else %>
+        <section :if={@payload[:board]} class="section-card" id="board-preview">
+          <div class="section-header">
+            <div>
+              <p class="eyebrow">Read-only board · Workers disabled</p>
+              <%= if @payload.board.status == "read_only" do %>
+                <h2 class="section-title">{@payload.board.name}</h2>
+                <p class="section-copy">Last successful read · {@payload.board.captured_at}</p>
+                <%= if monitor = @payload.board.monitor do %>
+                  <% age = runtime_seconds_from_started_at(@payload.board.captured_at, @now) %>
+                  <div class="board-monitor" role="status">
+                    <strong :if={age <= 3 * monitor.interval} class="sync-recent">{String.upcase(monitor.connection)} · Updated {max(age, 0)}s ago</strong>
+                    <strong :if={age > 3 * monitor.interval} class="sync-stale">Stale · Check the host monitor</strong>
+                    <span>Poll delay {monitor.interval}s</span>
+                    <span>Successful reads {monitor.reads}</span>
+                    <span>Changes detected {monitor.changes}</span>
+                  </div>
+                <% else %>
+                  <p class="section-copy">Single snapshot · Start the host monitor for automatic updates.</p>
+                <% end %>
+              <% else %>
+                <h2 class="section-title">Waiting for a valid board snapshot</h2>
+              <% end %>
+            </div>
+          </div>
+          <%= if @payload.board.status == "read_only" do %>
+            <ul class="board-counts">
+              <li :for={column <- @payload.board.columns} class={if column.count > 0, do: "occupied"}>
+                {column.name} <strong>{column.count}</strong>
+              </li>
+            </ul>
+            <p :if={@payload.board.issues == []} class="empty-state">No open items.</p>
+            <div :for={issue <- @payload.board.issues} class="board-item">
+              <.issue_identifier identifier={issue.identifier} url={issue.url} />
+              <span>{issue.title}</span>
+              <span class="state-badge">{issue.state}</span>
+            </div>
+          <% end %>
+        </section>
+
         <section class="metric-grid">
           <article class="metric-card">
             <p class="metric-label">Running</p>

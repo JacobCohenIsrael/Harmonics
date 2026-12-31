@@ -1,0 +1,6 @@
+services:
+  coordinator:
+    command: ["/app/WORKFLOW.trello.md"]
+    environment:
+      HARMONICS_TRELLO_BOARD_ID: ${HARMONICS_TRELLO_BOARD_ID:?Set the scoped Trello board ID}
+      HARMONICS_TRELLO_WORKSPACE_ID: ${HARMONICS_TRELLO_WORKSPACE_ID:?Set the scoped Trello workspace ID}

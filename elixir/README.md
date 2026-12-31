@@ -206,6 +206,20 @@ codex:
 - `server.port` or CLI `--port` enables the optional Phoenix LiveView dashboard and JSON API at
   `/`, `/api/v1/state`, `/api/v1/<issue_identifier>`, and `/api/v1/refresh`.
 
+### Observation-only tracker adapters
+
+An adapter implementing `read_only_snapshot/1` returns a timestamped board with
+columns and normalized issues. The scheduler skips dispatch, pending retries and
+startup workspace cleanup for this mode. The dashboard and state API expose a
+limited projection. The server does not need a provider token.
+
+The Harmonics Trello profile uses `tracker.kind: trello` with a full board ID from
+`HARMONICS_TRELLO_BOARD_ID` or `tracker.provider.board_id`. The adapter reads
+`/tmp/trello-board.json` in Docker. It offers no agent tools. Use the separate
+[read-only workflow](../WORKFLOW.trello.md) and [host import instructions](../HARMONICS.md#read-a-trello-board).
+For automatic updates, run the [host monitor](../HARMONICS.md#monitor-continuously).
+Stop the monitor before switching profiles and restart the service.
+
 ### Linear adapter profile
 
 - Config: use `tracker.kind: linear` with `tracker.provider.endpoint` (default

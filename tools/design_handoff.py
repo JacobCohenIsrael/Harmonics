@@ -8,6 +8,7 @@ import development as dev
 from board_connections import require
 from design_station import Study, SLOTS
 from unity_station import editor
+import worker_roles
 
 
 def selected(policy):
@@ -43,6 +44,14 @@ def selected(policy):
 def verify(policy):
     spec = policy["design"]
     require(selected(policy) == spec["approved"], "Design changed since shift setup")
+    independent(policy, worker_roles.resolve(policy)[1])
+
+
+def independent(policy, reviewer):
+    author = Study(policy["design"]["study"]).author()
+    require(not worker_roles.same_model(author, reviewer),
+            "The model that wrote the design options cannot review them. Assign another review model")
+    worker_roles.independence(author, reviewer)
 
 
 def validate_pair(folder, policy, label, raw):
@@ -77,7 +86,7 @@ def propose(job):
                    'sprite or other fields. If unsafe, return {}.', brief=job.p["brief"], current=spec["original"],
                    selected=spec["approved"]["values"], target=job.p["files"][0],
                    source={key:dev.text(base[key]) for key in job.p["context"]})
-    meta, answer = job.call("codex", request)
+    meta, answer = job.dispatch("implementation", request)
     job.validate(job.names[2])
     require(base == job.checkout.baseline(), "Baseline changed during proposal")
     patch = exact(answer, spec)

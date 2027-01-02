@@ -80,14 +80,16 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as temp:
             run(container, route, grant, Path(temp) / "test.json")
-            for step, actor in zip(route["steps"], clock_workers.ACTORS, strict=True):
-                step["worker"] = actor
-            # Only the process boundary is mocked. Exercise both real report formats
+            # Only the process boundary is mocked. Exercise both real report formats in both roles
             # through the host validator, the coordinator and the public state API.
-            with patch.object(clock_workers, "invoke", side_effect=[codex(), claude()]) as invoke:
-                run(container, route, grant, Path(temp) / "clock.json",
-                    lambda i, reports: clock_workers.execute(i, reports, 60))
-                assert invoke.call_count == 2
+            for actors, replies in ((clock_workers.ACTORS, [codex(), claude()]),
+                                    (clock_workers.ACTORS[::-1], [claude(None), codex(verdict="pass")])):
+                for step, actor in zip(route["steps"], actors, strict=True):
+                    step["worker"] = actor
+                with patch.object(clock_workers, "invoke", side_effect=replies) as invoke:
+                    run(container, route, grant, Path(temp) / (actors[0].split()[0] + ".json"),
+                        lambda i, reports: clock_workers.execute(i, reports, 60, actors=actors))
+                    assert invoke.call_count == 2
     finally:
         docker("stop", "-t", "3", container)
 

@@ -19,6 +19,7 @@ from development_shift import grant_key
 from pilot_pr import BaseAdvanced, Draft
 import release_sync
 import automatic_draft
+import worker_roles
 import playtest_handoff as delivery
 from trello_drill import TrelloDrill
 import project
@@ -58,7 +59,8 @@ def compilation_status(result, ground=None):
 
 def scope(info):
     p = info["job"]
-    require("issued" not in p and "expires" not in p and p.get("pipeline") is True and
+    workers = worker_roles.resolve(p)
+    require(dev.project_kind(p) == "unity" and "issued" not in p and "expires" not in p and p.get("pipeline") is True and
             re.fullmatch(r"[\w.]+", info["filter"]) and
             all(t.startswith(info["filter"]+".") for t in p["tests"]) and
             info["destination"] == "Ready to Merge" and info["list_id"] not in p["lists"].values() and
@@ -70,7 +72,7 @@ def scope(info):
                 target=info["base_branch"], worktree=p["worktree"], unity_mode="managed-batch",
                 stages=[p["route"]["queue"], p["route"]["trigger"],
                         *(s["stage"] for s in p["route"]["steps"]), p["route"]["gate"], info["destination"]],
-                operator=info["human"], codex=p["codex"], claude=p["claude"], files=p["files"],
+                operator=info["human"], workers=workers, independence=worker_roles.LABELS[worker_roles.independence(*workers)], files=p["files"],
                 context=p["context"], brief=p["brief"], capture=p["capture"], station=info["station"])
 
 
@@ -89,11 +91,12 @@ class Live(Acceptance):
         require(private_file("stations", self.name) == self.info, "Station settings changed")
         super().allowed()
 
-    def call(self, provider, task):
-        label = "Codex" if provider == "codex" else "Claude"
-        self.ui.event(label + " started", 2 if provider == "codex" else 3)
-        meta, result = super().call(provider, task)
-        self.ui.event(label + " returned a proposal" if provider == "codex" else "Claude returned a verdict")
+    def dispatch(self, role, task):
+        index = 0 if role == "implementation" else 1
+        label = self.workers[index]["actor"]
+        self.ui.event(label + " started " + role, 2 + index)
+        meta, result = super().dispatch(role, task)
+        self.ui.event(label + (" returned a verdict" if index else " returned a proposal"))
         self.ui.update(results=self.ui.data["results"] + [meta])
         return meta, result
 
@@ -217,13 +220,13 @@ class Live(Acceptance):
                 self.j.save()
             inputs = self.inputs("implement")
             require(inputs == s["baseline"] and inputs["source"] == self.info["hashes"], "Baseline changed")
-            self.ui.event("Submitting the approved brief to Codex")
-            self.execute("implement", grant_key(self.p, s, "implement", inputs))
+            self.ui.event("Submitting the approved brief to " + self.workers[0]["actor"])
+            self.execute("implement", grant_key(self.name, self.p, s, "implement", inputs))
         patch = (self.folder/"change.diff").read_text(encoding="utf-8")
         require(dev.digest(patch) == s["patch"], "Patch file changed")
         ui.update(patch=patch, patch_id=s["patch"], step=2, results=[s["implementation"]])
         if not s.get("applied"):
-            key = grant_key(self.p, s, "apply", self.inputs("apply"))
+            key = grant_key(self.name, self.p, s, "apply", self.inputs("apply"))
             if "design" in self.p:
                 ui.ask("Save the selected treatment in Unity?", "Save prefab and verify",
                        "Approve one save to " + self.p["files"][0] + " with the settings below. Unity will "
@@ -243,9 +246,9 @@ class Live(Acceptance):
         if not s.get("reviewed"):
             inputs = self.inputs("review")
             require(inputs["evidence"] == s["verified"], "Evidence changed")
-            key = grant_key(self.p, s, "review", inputs)
+            key = grant_key(self.name, self.p, s, "review", inputs)
             if not automatic_draft.authorize(self,"review",key):
-                ui.ask("Authorize independent review?", "Approve review", "Claude receives the scoped files, task, "
+                ui.ask("Authorize independent review?", "Approve review", self.workers[1]["actor"] + " receives the scoped files, task, "
                        "diff and test count without tools. A clean verdict unlocks draft preparation.", key)
             self.execute("review", key)
         self.prepare_draft()
@@ -324,7 +327,7 @@ class Live(Acceptance):
         answer = delivery.collect(self,preview,lambda: self.inspect(args) == preview)
         args.editor, args.device = answer["editor"], answer["device"]
         preview.update(editor=args.editor, device=args.device)
-        args.approve = grant_key(self.p, self.s, "accept", preview)
+        args.approve = grant_key(self.name, self.p, self.s, "accept", preview)
         self.accept(args)
         ui.event("Ready to Merge · PR ready for review, unmerged", 5, mode="complete")
 
@@ -374,7 +377,7 @@ def operate(name, info, ui, resume_key=None, playtesting_key=None, renew_handoff
                 policy = info["job"]
                 require(dev.hashes(dev.Checkout(policy).baseline()) == info["hashes"], "Baseline changed")
             ui.ask("Start a 60-minute shift?", "Start shift", "Watch this card only. When it reaches Ready, "
-                   "start a GPU batch Editor, verify the baseline, move to development and let Codex propose a patch without tools. "
+                   "start a GPU batch Editor, verify the baseline, move to development and let the assigned worker propose a patch without tools. "
                    "File edits, review, publishing and acceptance require separate decisions.", dev.digest(info), "start")
         with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
             require(private_file("stations", name) == info, "Profile changed")

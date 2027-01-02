@@ -1,7 +1,6 @@
 """Interpret human playtest feedback without giving the model any board or worker tools."""
 import json
 import re
-from uuid import UUID
 
 import worker_cli
 from board_connections import require
@@ -82,10 +81,8 @@ def interpret(items, previous, profile, can_waive):
     require(0 < len(messages) <= 20 and all(0 < len(t) <= 2000 for t in messages)
             and sum(map(len,messages)) <= 8000, "Feedback too long for safe interpretation")
     prompt = RULES + json.dumps(dict(previous_question=previous, comments=messages),ensure_ascii=False)
-    args = worker_cli.command(0,profile["model"],profile["effort"],RULES)
-    output = worker_cli.invoke(args,prompt,90)
-    session, model, answer = worker_cli.codex_reply(output,profile["model"])
-    return decide(answer, messages, can_waive), dict(session=str(UUID(session)),model=model,effort=profile["effort"])
+    meta, answer = worker_cli.ask(profile,RULES,prompt,90)
+    return decide(answer, messages, can_waive), dict(meta,provider=profile["provider"])
 
 
 def route(result, rework=False):

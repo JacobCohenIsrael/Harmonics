@@ -5,6 +5,7 @@ from unittest import TestCase, mock
 
 from board_connections import ReadError
 import design_handoff as handoff
+from design_station import Study
 import development as dev
 
 
@@ -21,6 +22,40 @@ class HandoffTests(TestCase):
                 handoff.exact({"apply":wrong},self.policy["design"])
         with self.assertRaises(ReadError):
             handoff.exact({"apply":self.style,"edits":[]},self.policy["design"])
+
+    def study(self, model="model-a", actor="Codex CLI", **fields):
+        study = Study.__new__(Study)
+        study.p = dict(dict(profile=dict(model=model,effort="low"),brief="B"),**fields)
+        study.options = lambda: dict(meta=dict(actor=actor,model=model))
+        return study
+
+    def test_design_author_cannot_review_its_own_design(self):
+        policy = dict(design=dict(study="s"))
+        reviewer = dict(actor="Codex CLI",model="model-a-2026-01-01")
+        for study in (self.study(),self.study(provider="codex"),self.study(actor="Claude CLI",provider="claude")):
+            with mock.patch.object(handoff,"Study",return_value=study):
+                with self.assertRaisesRegex(ReadError,"wrote the design"):
+                    handoff.independent(policy,reviewer)
+                handoff.independent(policy,dict(reviewer,model="model-b"))
+        # A receipt from another CLI cannot pass as the Codex default.
+        with mock.patch.object(handoff,"Study",return_value=self.study(actor="Claude CLI")), self.assertRaises(ReadError):
+            handoff.independent(policy,dict(reviewer,model="model-b"))
+        roles = dict(codex=dict(model="model-a",effort="low"),claude=dict(model="model-b",effort="low"),
+                     route=dict(queue="Q",trigger="T",gate="G",steps=[dict(stage="Make",worker="Claude CLI"),
+                                                                      dict(stage="Check",worker="Codex CLI")]))
+        with mock.patch.object(handoff,"Study",return_value=self.study()), \
+             mock.patch.object(handoff,"selected",return_value=self.approved), \
+             self.assertRaisesRegex(ReadError,"wrote the design"):
+            handoff.verify(dict(roles,design=dict(study="s",approved=self.approved)))
+
+    def test_new_study_names_an_exact_author(self):
+        for study in (self.study(),self.study(provider="other"),self.study(model="opus",provider="claude"),
+                      self.study(provider="claude",profile=None)):
+            study.check = mock.Mock()
+            with mock.patch.object(dev,"session") as session, self.assertRaises(ReadError):
+                study.propose(dev.digest(study.p))
+            session.assert_not_called()
+            study.check.assert_not_called()
 
     def test_both_renders_must_match(self):
         rows = [dict(self.style, key=n, lines=1, clipped=False, hidden=True, pointSize=42) for n in range(2)]

@@ -15,6 +15,7 @@ from board_connections import ReadError, require
 import development as dev
 from development_shift import Development, deadline, grant_key
 import project
+import worker_roles
 from stage_flow import utc
 from unity_host import UnityHost
 
@@ -33,7 +34,7 @@ def plan(shift, script, pid, port, test_filter):
             dev.digest((shift.folder/"change.diff").read_text(encoding="utf-8")) == s["patch"],
             "Files or capture changed")
     return dict(patch=s["patch"], source=s["updated"], script=dev.digest(script),
-                pid=pid, port=port, test_filter=test_filter, reviewer=shift.p["claude"],
+                pid=pid, port=port, test_filter=test_filter, reviewer=worker_roles.resolve(shift.p)[1],
                 applied=s["applied"], before=s["original"]["before"], target=shift.route["gate"])
 
 
@@ -52,7 +53,7 @@ def editor(shift, options, *arguments):
 
 
 def run(shift, options, script, approval):
-    key = grant_key(shift.p, shift.s, "verify-and-review", options)
+    key = grant_key(shift.name, shift.p, shift.s, "verify-and-review", options)
     if not approval:
         print(json.dumps(dict(scope=options, digest=key, expires=shift.p["expires"])))
         return
@@ -82,7 +83,7 @@ def run(shift, options, script, approval):
         inputs = shift.inputs(op)
         require(inputs["patch"] == options["patch"] and inputs["source"] == options["source"] and
                 inputs["evidence"] == receipt["evidence"], "Verification changed")
-        shift.execute(op, grant_key(shift.p, shift.s, op, inputs))
+        shift.execute(op, grant_key(shift.name, shift.p, shift.s, op, inputs))
     receipt["finished"] = utc()
     shift.j.save()
     print(utc(), "Stopped for human playtesting")

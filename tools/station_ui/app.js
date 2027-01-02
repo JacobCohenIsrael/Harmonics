@@ -51,12 +51,13 @@ function render(s){
   put("changes",s.patch||"");put("oldpatch",s.patch||"");
   show("publication",gate?.kind==="draft");put("body",s.draft_body||"");
   show("evidence",!!s.after);put("caption",s.capture+(s.after?.count?" · "+s.after.count+" tests passed":""));
-  el("workers").replaceChildren(...["Codex","Claude"].map((name,i)=>{
-    const profile=i?s.claude:s.codex, actual=s.results[i];
+  el("workers").replaceChildren(...s.workers.map((profile,i)=>{
+    const name=profile.actor, actual=s.results.findLast(r=>r.role===profile.role)??s.results[i];
     const item=document.createElement("div"), detail=document.createElement("div");
     detail.append(node("strong",name+" · "+(i?"Review":"Implementation")),node("small",(actual?.model||profile.model)+" · "+profile.effort+" · "+(actual?.basis||"planned")));
-    item.append(node("b",i?"CL":"CX"),detail);return item;
+    item.append(node("b",profile.provider==="claude"?"CL":"CX"),detail);return item;
   }));
+  put("independence",s.independence||"");
   el("feed").replaceChildren(...s.events.slice().reverse().map(ev=>{
     const li=document.createElement("li");li.append(node("time",ev.at.slice(11,19)),node("span",ev.text));return li;
   }));

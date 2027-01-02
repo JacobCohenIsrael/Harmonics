@@ -8,9 +8,11 @@ from uuid import UUID
 import worker_cli
 from board_connections import ReadError, require
 
+# Index order matches worker_cli. A drill may assign either CLI to either step.
 ACTORS = ("Codex CLI", "Claude CLI")
 SAMPLES = (120001, 120000, 119999, 999, 1, 0)
 CODEX_MODEL = "gpt-6.2-sol"
+MODELS = (CODEX_MODEL, "sonnet")
 EFFORT = "low"
 TASK = ("Do not use tools or files. For the milliseconds " + json.dumps(SAMPLES) +
         " in order, round each positive duration UP to the next whole second "
@@ -20,13 +22,24 @@ KEEP = worker_cli.KEEP
 SYSTEM = "Answer the fixed calculation only. Do not use any tools. Return only one JSON object."
 
 
+def order(steps):
+    """Check the two assigned workers. They always come from different providers."""
+    actors = tuple(step["worker"] for step in steps)
+    require(len(actors) == 2 and set(actors) == set(ACTORS), "Assign one step to each CLI, in either order")
+    return actors
+
+
+def parse(index, output):
+    return claude_reply(output) if index else codex_reply(output)
+
+
 def expected(ms):
     minutes, seconds = divmod((ms + 999) // 1000, 60)
     return f"{minutes:02}:{seconds:02}" if ms else "Time!"
 
 
 def command(index):
-    return worker_cli.command(index, CODEX_MODEL if index == 0 else "sonnet", EFFORT, SYSTEM)
+    return worker_cli.command(index, MODELS[index], EFFORT, SYSTEM)
 
 
 def invoke(index, prompt, timeout):
@@ -74,9 +87,10 @@ def render(ms, display):
     return expected(ms)
 
 
-def execute(index, reports, timeout, display=None):
+def execute(index, reports, timeout, display=None, actors=ACTORS):
     require(index == len(reports) and index in (0, 1), "Unexpected worker order")
     require(display is None or valid(display), "Invalid clock display")
+    provider = ACTORS.index(order([dict(worker=a) for a in actors])[index])
     answers = [render(ms, display) if display else expected(ms) for ms in SAMPLES]
     payload = {"values": answers}
     prompt = TASK
@@ -90,22 +104,20 @@ def execute(index, reports, timeout, display=None):
         payload["colors"] = display["colors"]
     if index == 0:
         prompt += 'Include "values" with an array of six strings. No additional keys.'
-        parse = codex_reply
     else:
-        require(reports[0]["actor"] == ACTORS[0] and all(reports[0].get(k) == v for k, v in payload.items()),
+        require(reports[0]["actor"] == actors[0] and all(reports[0].get(k) == v for k, v in payload.items()),
                 "Unverified calculation")
         prompt += ("Independently recalculate every value and check this candidate: " +
                    json.dumps(payload) + '. Include "values" for your own array and "verdict", either '
                    '"pass" if all six agree or "fail" otherwise. No additional keys.')
-        parse = claude_reply
     try:
-        session, model, result = parse(invoke(index, prompt, timeout))
+        session, model, result = parse(provider, invoke(provider, prompt, timeout))
         require(result == (payload if index == 0 else dict(payload, verdict="pass")),
                 "Calculation or independent review failed")
         session = str(UUID(session))
     except (AttributeError, KeyError, TypeError, IndexError, ValueError, OSError, subprocess.SubprocessError):
         raise ReadError("Worker unavailable, timed out or returned invalid data") from None
-    return {"actor": ACTORS[index], "model": model, "basis": "requested" if index == 0 else "reported",
+    return {"actor": ACTORS[provider], "model": model, "basis": "reported" if provider else "requested",
             "session": session, "result": "pass", "effort": EFFORT, **payload,
             "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "summary": " | ".join(f"{ms}ms={value}" for ms, value in zip(SAMPLES, answers))}

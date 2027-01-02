@@ -15,6 +15,7 @@ from station_web import Panel, Dashboard
 from unity_host import UnityHost
 from trello_drill import private_file
 import trello_read as reader
+import worker_roles
 
 SLOTS = ("A","B","C")
 
@@ -76,10 +77,13 @@ class Study:
     def propose(self,key):
         scope=dev.digest(self.p)
         require(key==scope, "Use the reviewed study binding")
+        require(self.p.get("provider") in worker_roles.ACTORS and isinstance(self.p.get("profile"),dict),
+                "Name the provider and model for this study")
+        worker_roles.exact_model(self.p["profile"].get("model"))
         self.check()
         with (self.folder/"design-start.json").open("x") as f:
             json.dump(dict(started=utc(),scope=scope),f)
-        meta,answer=dev.session("codex",self.p["profile"],self.p["brief"],210)
+        meta,answer=dev.session(self.p["provider"],self.p["profile"],self.p["brief"],210)
         dev.atomic(self.folder/"proposal.json",json.dumps(dict(meta=meta,scope=scope,options=answer)).encode())
         validate(answer)
         print("Three alternatives received",meta["model"])
@@ -89,6 +93,14 @@ class Study:
         require(data["scope"]==dev.digest(self.p), "Different proposal scope")
         validate(data["options"])
         return data
+
+    def author(self):
+        """The model that wrote the options. Studies saved without a provider were approved for Codex."""
+        actor=worker_roles.ACTORS.get(self.p.get("provider","codex"))
+        meta=self.options()["meta"]
+        require(actor and meta.get("actor",actor)==actor and isinstance(meta.get("model"),str),
+                "Design receipt does not match its study")
+        return dict(actor=actor,model=meta["model"])
 
     def render(self,approval):
         self.check()

@@ -9,7 +9,7 @@ from board_connections import ReadError, TemporaryReadError
 from trello_drill import verified_entry
 from check_feedback import fixture, AUTHOR
 from feedback_drill import comments, preview
-from test_clock_workers import codex
+from test_clock_workers import claude, codex
 
 
 class FeedbackTest(TestCase):
@@ -207,7 +207,13 @@ class LanguageTest(TestCase):
         msg["item"]["text"] = json.dumps(response)
         lines[2] = json.dumps(msg)
         with mock.patch.object(clock, "invoke", return_value="\n".join(lines)):
-            return language.interpret(["feedback"], clock.defaults(), None, 10)
+            found = language.interpret(["feedback"], clock.defaults(), None, 10)
+        other = json.dumps(dict(json.loads(claude()), result=json.dumps(response)))
+        with mock.patch.object(clock, "invoke", return_value=other) as invoke:
+            same = language.interpret(["feedback"], clock.defaults(), None, 10, 1)
+        self.assertEqual(invoke.call_args.args[0], 1)
+        self.assertEqual(dict(same, session=None), dict(found, session=None))
+        return found
 
     def test_closed_schema_and_no_command_fields(self):
         self.assertEqual(self.parse(dict(action="approve"))["action"], "approve")

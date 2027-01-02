@@ -9,6 +9,7 @@ import sys
 import development as dev
 import github_app
 import github_review
+import worker_roles
 from board_connections import ReadError, require
 from stage_flow import utc
 
@@ -89,6 +90,10 @@ class Draft:
                 j.s["reviewed"]["evidence"] == dev.evidence(j.folder, j.p) and
                 j.s["reviewed"]["patch"] == j.s["patch"] and j.s["reports"][-1]["result"] == "pass" and
                 not self.git("ls-files", "--", self.dir), "Publication scope no longer matches review")
+        review = worker_roles.saved_review(j.s)
+        if "design" in j.p:
+            import design_handoff as design
+            design.independent(j.p, review)
         self.remote()
         return dict(repo=self.repo, target=self.target, base=self.base, branch=self.source,
                     patch=j.s["patch"], review=j.s["reviewed"], card=j.p["card"], title=self.config["title"],
@@ -99,13 +104,16 @@ class Draft:
         url = "https://github.com/" + self.repo + "/blob/" + commit + "/" + self.dir
         evidence = self.job.s["reviewed"]["evidence"]
         intro = "" if "design" in self.job.p else "**Workflow pilot only. Leave this draft unmerged.**\n\n"
+        # Receipts from before this label keep the text of their published draft.
+        relation = self.job.s["reports"][-1].get("independence")
+        relation = f" ({relation})" if relation else ""
         return (intro +
                 self.config["summary"] + "\n\n[Board task](" + self.config["card_url"] + ")\n\n"
                 "## Before and after\n\n" + self.job.p["capture"] + "\n\n"
                 "| Before | After |\n| --- | --- |\n| ![Before](" + url + "/before.png?raw=true) | "
                 "![After](" + url + "/after.png?raw=true) |\n\n## Verification\n\n"
                 f"- {evidence['tests']['count']} focused Unity Editor tests passed.\n"
-                "- Independent source review passed.\n"
+                "- Independent source review passed" + relation + ".\n"
                 f"- Base `{self.base[:12]}` · reviewed patch `{self.job.s['patch'][:12]}`.\n"
                 "- Human playtest results are recorded separately in the station journal.")
 

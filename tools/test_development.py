@@ -77,9 +77,10 @@ class DevelopmentTests(TestCase):
 
     def test_approvals_are_bound_and_do_not_replay(self):
         j = Journal(self.tmp/"run.json", "x")
-        key = host.grant_key({}, j.state, "apply", {"diff":"a"})
-        for other in (host.grant_key({}, j.state, "review", {"diff":"a"}),
-                      host.grant_key({}, j.state, "apply", {"diff":"b"})):
+        key = host.grant_key("one", {}, j.state, "apply", {"diff":"a"})
+        for other in (host.grant_key("two", {}, j.state, "apply", {"diff":"a"}),
+                      host.grant_key("one", {}, j.state, "review", {"diff":"a"}),
+                      host.grant_key("one", {}, j.state, "apply", {"diff":"b"})):
             with self.assertRaises(ReadError):
                 host.consume(j, "apply", key, other)
         host.consume(j, "apply", key, key)
@@ -140,13 +141,26 @@ class DevelopmentTests(TestCase):
             with self.assertRaises(ReadError):
                 dev.session("claude",dict(model="expected-model",effort="medium"),{},1)
 
-    def test_lifecycle(self):
+    def test_lifecycle_codex_then_claude(self):
+        self.lifecycle(["codex", "claude"], "cross-provider", steps=["Codex CLI", "Claude CLI"],
+                       codex=dict(model="first",effort="medium"),claude=dict(model="second",effort="medium"))
+
+    def test_lifecycle_claude_then_codex(self):
+        self.lifecycle(["claude", "codex"], "cross-provider", steps=["Claude CLI", "Auto"],
+                       codex=dict(model="first",effort="medium"),claude=dict(model="second",effort="medium"))
+
+    def test_lifecycle_two_models_from_one_provider(self):
+        self.lifecycle(["claude", "claude"], "cross-model", steps=["large", "Auto"], profiles=[
+            dict(name=n,provider="claude",model="model-"+n,effort="medium") for n in ("large", "small")])
+
+    def lifecycle(self, providers, relation, steps, **workers):
         p = checkout(self.tmp)
         names = ["Backlog", "Ready", "Develop", "Review", "Test"]
         route = dict(queue=names[0], trigger=names[1], gate=names[4],
-                     steps=[dict(stage=names[2], worker="Codex CLI"),dict(stage=names[3], worker="Claude CLI")])
+                     steps=[dict(stage=names[2], worker=steps[0]),dict(stage=names[3], worker=steps[1])])
         now = datetime.now(timezone.utc)
-        p.update(project="demo",workspace="a"*24,board="b"*24,card="c"*24,
+        p.update(workers,
+                 project="demo",workspace="a"*24,board="b"*24,card="c"*24,
                  route=route,lists={k:str(i)*24 for i,k in enumerate(names)}, title="Title",description="Details",
                  issued=now.isoformat(),expires=(now+timedelta(minutes=15)).isoformat(),brief="edit",capture="sample")
         scope = p["board"],p["workspace"]
@@ -168,14 +182,15 @@ class DevelopmentTests(TestCase):
             state = "human" if n == 4 else "work" if work else "move"
             reports = [{k:v for k,v in x.items() if k!="result"} for x in sample["reports"]]
             return dict(sample,status=state,current=names[n],target=names[n+1] if state=="move" else None,
-                        actor=["","Coordinator","Codex CLI","Claude CLI","Human"][n],reports=reports)
+                        actor=["","Coordinator",*(s["worker"] for s in sample["steps"]),"Human"][n],reports=reports)
         self.enterContext(mock.patch.object(host.Development,"fetch",snapshot))
         self.enterContext(mock.patch("development_shift.decision_for",side_effect=plan))
         self.enterContext(mock.patch.object(host.TrelloDrill, "move", lambda _, t: current.__setitem__(0,names.index(t))))
-        def call(self, provider, task):
-            name = "Codex CLI" if provider=="codex" else "Claude CLI"
-            return dict(actor=name,session=str(uuid4()),model="test",basis="reported",effort="medium",finished=now.isoformat()), (
-                EDIT if provider=="codex" else dict(verdict="pass",findings=[]))
+        called = []
+        def call(self, worker, task):
+            called.append(worker)
+            return dict(actor=worker["actor"],session=str(uuid4()),model=worker["model"],basis="reported",effort="medium",finished=now.isoformat()), (
+                EDIT if len(called)==1 else dict(verdict="pass",findings=[]))
         self.enterContext(mock.patch.object(host.Development,"call",call))
         def build():
             return host.Development("fixture",self.tmp/"stop")
@@ -189,7 +204,7 @@ class DevelopmentTests(TestCase):
         (h.folder/"before.png").write_bytes(image([11,22,33]))
         def run(op):
             worker=build()
-            key=host.grant_key(p,worker.s,op,worker.inputs(op))
+            key=host.grant_key(worker.name,p,worker.s,op,worker.inputs(op))
             worker.execute(op,key)
         transport.return_value.__enter__.return_value=lambda args:dict(read(args),description="edited")
         with self.assertRaises(ReadError):
@@ -216,3 +231,13 @@ class DevelopmentTests(TestCase):
         run("handoff")
         self.assertEqual(current[0],4)
         self.assertTrue(build().flow.complete)
+        self.assertEqual([w["provider"] for w in called], providers)
+        self.assertNotEqual(called[0]["model"], called[1]["model"])
+        self.assertEqual(build().s["reports"][1]["independence"], relation)
+        self.assertIn(relation.capitalize(), build().s["reports"][1]["summary"])
+        # A stored review by the implementation model stops the next start.
+        job = build()
+        job.s["reports"][1].update(model=job.s["implementation"]["model"])
+        job.j.save()
+        with self.assertRaisesRegex(ReadError, "two different models"):
+            build()

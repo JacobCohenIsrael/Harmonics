@@ -163,7 +163,10 @@ class StationTests(TestCase):
     def test_automatic_delivery_blocks_findings(self):
         self.exercise(True,auto=True,changes=True)
 
-    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False):
+    def test_reversed_workers_through_automatic_review_and_draft(self):
+        self.exercise(False, auto=True, reverse=True)
+
+    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False, reverse=False):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         p = checkout(home)
         root = Path(p["worktree"])
@@ -172,6 +175,9 @@ class StationTests(TestCase):
         names = ["Backlog","Ready","Develop","Review","Test","Ready to Merge"]
         route = dict(queue=names[0],trigger=names[1],gate=names[4],
                      steps=[dict(stage=names[2],worker="Codex CLI"),dict(stage=names[3],worker="Claude CLI")])
+        if reverse:
+            route["steps"][0]["worker"] = "Claude CLI"
+            route["steps"][1]["worker"] = "Auto"
         p.update(project="demo",workspace="a"*24,board="b"*24,card="c"*24,route=route,
                  lists={k:str(i)*24 for i,k in enumerate(names[:5])},title="Title",description="Details",
                  brief="edit",capture="sample",port=5000,pipeline=True,tests=["Example.method"],
@@ -197,6 +203,8 @@ class StationTests(TestCase):
                              original=dict(selected,size=40),study="study",writer=dev.digest(b"writer"),
                              properties={"1":["m_Color"]},preserve={other:dev.digest(b"preserved")})
             self.enterContext(mock.patch("design_handoff.selected",return_value=p["design"]["approved"]))
+            study = self.enterContext(mock.patch("design_handoff.Study")).return_value
+            study.author.return_value = dict(actor="Codex CLI",model="example")
         info = dict(job=p,filter="Example",destination=names[5],list_id="5"*24,card_url="https://trello.com/c/ABcd1234",
                     repo="org/game",base_branch="target",human="Tester",board_name="Test board",
                     pid=7,station="Local",title="Sample",summary="Test",hashes=dev.hashes(dev.Checkout(p).baseline()))
@@ -228,7 +236,7 @@ class StationTests(TestCase):
                 status="approve" if n==4 else "accepted"
             reports=[{k:v for k,v in x.items() if k!="result"} for x in sample["reports"]]
             return dict(sample,status=status,current=names[n],target=names[n+1] if status in ("move","approve") else None,
-                        actor=["","Coordinator","Codex CLI","Claude CLI","Human",""][n],reports=reports)
+                        actor=["","Coordinator",*(x["worker"] for x in sample["steps"]),"Human",""][n],reports=reports)
         self.enterContext(mock.patch.object(host.Development,"fetch",snapshot))
         for module in ("development_shift","development_accept"):
             self.enterContext(mock.patch(module+".decision_for",side_effect=plan))
@@ -258,9 +266,9 @@ class StationTests(TestCase):
         def session(provider, *args):
             calls.append(provider)
             name="Codex CLI" if provider=="codex" else "Claude CLI"
-            return dict(actor=name,session="fixture",model=p[provider]["model"],basis="reported",effort="medium",
+            return dict(actor=name,session=f"fixture-{len(calls)}",model=p[provider]["model"],basis="reported",effort="medium",
                         finished=datetime.now(timezone.utc).isoformat()), (
-                        (dict(apply=selected) if design else EDIT) if provider=="codex" else (dict(verdict="changes",findings=["needs changes"]) if changes else dict(verdict="pass",findings=[])))
+                        (dict(apply=selected) if design else EDIT) if provider==("claude" if reverse else "codex") else (dict(verdict="changes",findings=["needs changes"]) if changes else dict(verdict="pass",findings=[])))
         self.enterContext(mock.patch("development.session",side_effect=session))
         def fake_editor(job, opts,*args):
             if interrupt and current[0]==2 and job.s.get("applied") and not job.s.get("renewals"):
@@ -331,6 +339,9 @@ class StationTests(TestCase):
             except subprocess.CalledProcessError as exc:
                 raise ReadError(str((args,exc.stderr))) from exc
         self.enterContext(mock.patch("development_accept.subprocess.run",side_effect=fetch))
+        shared = dict(info,job=dict(p,codex=p["claude"]))
+        with self.assertRaisesRegex(ReadError,"two different models"):
+            scope(shared)
         ui=Panel(scope(info))
         if auto:
             ask = ui.ask
@@ -429,6 +440,12 @@ class StationTests(TestCase):
                     t.join(3)
             return
         self.assertEqual(ui.data["mode"],"complete",ui.data.get("message"))
+        self.assertEqual(ui.data["independence"], "Cross-provider review")
+        self.assertEqual(ui.data["results"][-1]["independence"], "cross-provider")
+        self.assertIn("review passed (cross-provider).", pr["body"])
+        if reverse:
+            self.assertEqual(calls, ["claude", "codex"])
+            self.assertEqual([w["provider"] for w in ui.data["workers"]], calls)
         extra=[]
         if upstream:
             extra=["normal","draft"] if upstream=="guide.md" else ["draft"]
@@ -441,7 +458,8 @@ class StationTests(TestCase):
             self.assertEqual(calls.count("claude"),1+int(upstream=="guide.md"))
             self.assertEqual(len(state["events"]),3)
             self.assertEqual((folder/("pre-sync-"+p["base"])/"after.png").read_bytes(),(folder/"after.png").read_bytes())
-        self.assertEqual(approvals,["start","patch","normal","draft"]+([] if auto else extra)+["play"])
+        manual = [] if auto and not upstream else ["normal", "draft"]
+        self.assertEqual(approvals, ["start", "patch"] + manual + ([] if auto else extra) + ["play"])
         self.assertEqual(len(notes),2)
         self.assertEqual(current[0],5)
         self.assertEqual(dev.git(bare,"rev-parse","refs/heads/task"),pr["head"]["sha"])

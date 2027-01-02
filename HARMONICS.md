@@ -49,17 +49,21 @@ of that provider, or `Auto` for any profile. With the profiles above:
 
 **Review always uses a different model from implementation**, in a fresh
 tool-free session. A second session of the same model is not enough. Dated
-and `-latest` names of one model count as the same model. Explicit choices
+and `-latest` names of one model count as the same model. For a job based on
+a design study, the reviewer must also differ from the model that wrote the
+design options. Explicit choices
 take precedence, then another provider, then the order of `profiles`.
 
 The preview, dashboard, review receipt, comparison page and draft PR say
 whether the review was cross-provider or only cross-model. Prefer
 cross-provider when you have both subscriptions.
 
-Model IDs are exact and `effort` is `low`, `medium`, or `high`. Unknown
+Model IDs are exact. Aliases such as `sonnet`, `opus` or `default` are
+refused because they can change or hide a repeated model. `effort` is `low`, `medium`, or `high`. Unknown
 assignments, missing profiles and mismatched worker receipts stop the job.
 A CLI failure never silently switches provider. Preview the resolved roles
-and reapprove after changes. Codex's model label records the request.
+and reapprove after changes. The saved receipts are checked again when a job
+resumes and before a draft is published. Codex's model label records the request.
 Claude's records the reported model.
 
 Earlier jobs with one `codex` and one `claude` object instead of `profiles`

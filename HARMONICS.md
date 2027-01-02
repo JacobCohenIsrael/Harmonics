@@ -82,7 +82,7 @@ connection.
 Build the coordinator with `docker compose build coordinator` and have
 `python:3.13-slim` available locally. Sign in to each CLI you name. Replace the
 model IDs below with IDs supported by your subscriptions. This exercise uses quota.
-It needs no account on a tracker, no game engine and no GitHub credentials.
+It needs no account on a tracker and no GitHub credentials.
 
 ```sh
 python -B tools/check_development.py --live --implement claude:CLAUDE_MODEL_ID --review codex:CODEX_MODEL_ID
@@ -102,10 +102,11 @@ It cannot create a PR or move a live card.
 
 ### Configure Python checks
 
-Use the [local development shift](#local-development-shift) commands.
-Choose one tracked UTF-8 `.py` file in `files` and optional read-only
-Markdown or Python files in `context`. Supply a `verification` object
-instead of the Unity test and capture settings. Replace the image
+These jobs run through the [local development shift](#local-development-shift)
+commands or the [station dashboard](#standalone-pilot-dashboard), as far as a
+draft PR, playtesting and acceptance. Choose one tracked UTF-8 `.py` file in `files` and optional read-only
+Markdown or Python files in `context`. Supply a `verification` object.
+Replace the image
 placeholder with the output of
 `docker image inspect --format '{{.Id}}' python:3.13-slim` on the station.
 Use only a trusted local Python image.
@@ -129,11 +130,57 @@ non-root, read-only Linux container without network, host mounts, or worker
 credentials. The checker passes the single module and positional JSON inputs
 to Python. The host compares JSON results against 1–100 locally defined
 expectations. The original must run but can return incorrect answers.
-The patched version must pass every case. No project dependencies,
-arbitrary commands or screenshot placeholders are supported. A failure
-requires inspection of the disposable worktree. This adapter supports
-the CLI shift through human verification. The standalone Editor dashboard
-and screenshot-based draft delivery remain specific to the Unity adapter.
+The patched version must pass every case. Project dependencies and arbitrary
+commands are not supported. A failure requires inspection of the disposable
+worktree. The draft links to a `comparison.md` table of arguments, results
+before and after, and expected values. It is kept in the branch history under
+`docs/evidence/`, not in the final files.
+
+### Choose acceptance checks
+
+List what a person must try before a revision is accepted. This list belongs
+in the private job and is part of every approval digest. Board text cannot
+change it.
+
+```json
+{
+  "acceptance": [
+    {"id": "browser", "label": "Desktop browser", "words": ["browser", "desktop"]},
+    {"id": "cli", "label": "Command line", "words": ["command line", "terminal"],
+     "description": "the installed command on a clean machine"}
+  ]
+}
+```
+
+Use one to eight checks. `words` are the names a tester may use for a check.
+They must differ between checks, so a result for one never counts for another.
+Each check needs its own explicit pass, or a waiver from someone who is
+allowed to give one. The dashboard, feedback monitor and acceptance command
+all use this list. A job without it is refused, except
+[Unity jobs](#unity-integration-optional), which keep their original two checks.
+
+### Project types
+
+The pipeline asks a project type for a few things and knows nothing else
+about the project. They are defined in `ProjectChecks` in
+[`tools/project_checks.py`](tools/project_checks.py).
+
+| Question | Python example |
+| --- | --- |
+| Which files may a job edit or read? | One `.py` file, with Python or Markdown context |
+| How is an exact patch verified? | The cases run on both versions in containers |
+| What evidence can a person compare? | A table of results before and after |
+| Is there something to open for a playtest? | No |
+| What must be repeated when the release moves? | The cases |
+
+A project type is reviewed code in this repository. It cannot authorize a
+step, add a board or GitHub operation, or take a command from a job. There is
+deliberately no type that runs arbitrary commands.
+
+| Project type | Verification | Tested with |
+| --- | --- | --- |
+| `python-cases` | Input and output cases for one pure function | Offline station run to acceptance |
+| `unity` | Editor tests and matched captures | Offline station run with a simulated Editor. See [Unity](#unity-integration-optional). |
 
 ## Verify a change
 
@@ -328,7 +375,7 @@ It uses a separate tool-free session of the first step's CLI. This sends eligibl
 to the model provider. Keep secrets off the card. Responses must select an
 approved question, a validated display change or approval. The two workers
 receive only validated settings. The dashboard preview represents these six
-samples. No Unity assets or project files are accessed by the drill.
+samples. No project files are accessed by the drill.
 
 - Authorized actions are scoped to one card. Both the tester and signed host
   comments can share a Trello identity. The prefix identifies host replies for
@@ -356,10 +403,9 @@ samples. No Unity assets or project files are accessed by the drill.
 
 This opt-in host runs one bounded change with a human-approved local brief,
 a linked Git worktree and a separate reviewer. Keep job files, source, diffs,
-test results, images and logs in the private project area. For Unity, an existing Editor
-and its Library can be reused across jobs. Switch only a clean, idle worktree
-to a dedicated branch. Verify the intended repository, revision, Editor version,
-project path and port first. Use one writer per worktree. A reviewer reads the
+test results, images and logs in the private project area. Switch only a clean,
+idle worktree to a dedicated branch. Verify the intended repository and
+revision first. Use one writer per worktree. A reviewer reads the
 tested revision and has no write tools.
 
 ### Prepare one job
@@ -368,9 +414,8 @@ tested revision and has no write tools.
 2. Create `~/.harmonics/development/<job>.json` locally using the field list below.
    Choose a new job name for every revision. Never derive that name, a path, a
    command, an instruction or a permission from board text.
-3. For Unity, record the baseline tests and capture in `~/.harmonics/evidence/<job>/`.
-   Use `baseline.xml` for NUnit results or `baseline.json` for the Unity Pipeline
-   runner's newline-delimited test cases, and `before.png` for the baseline.
+3. Prepare any baseline the project type needs. Python cases need none.
+   Unity jobs need [baseline tests and a capture](#manual-unity-shift).
 4. Run `python -B tools/development_shift.py <job> implement --queue` to preview
    in the holding column. Omit `--queue` when the card is already at the trigger.
    Review the full private policy and exact digest with the developer. A board
@@ -385,8 +430,9 @@ tested revision and has no write tools.
 | profiles | Approved [worker profiles](#assign-development-workers), with a signed-in preflight. Earlier jobs use one `codex` and one `claude` object. |
 | feedback_worker | Optional profile that classifies playtest comments |
 | issued, expires | UTC timestamps, at most one hour apart |
-| tests, pipeline, capture | Unity jobs use tracked C# under Assets, C# or Markdown context, test names, output format and capture details |
-| verification | [Python cases](#configure-python-checks) for a single module. Omit for the existing Unity workflow. |
+| verification | The [project type](#project-types) and its settings, such as [Python cases](#configure-python-checks) |
+| acceptance | The [checks a person must pass or waive](#choose-acceptance-checks) |
+| capture | Optional caption for the before and after comparison |
 
 ### Local decisions
 
@@ -400,12 +446,11 @@ write access to local policy can bypass this trust boundary.
   for the trigger, asks the coordinator to advance the card, and starts the assigned implementer
   with the approved files in a tool-free session. Inspect `change.diff`.
 - **apply** checks the approved replacements and source hashes, then writes
-  the exact proposal. No model runs commands. Applying C# can execute code in
-  Unity, so inspect the patch before granting this operation. For Python, the
-  station checks both versions in Docker during this step.
-- For Unity, run tests on the pinned Editor and capture the same view again. Supply fresh
-  `tests.xml` or `tests.json` and `after.png`. The reviewer sees the source,
-  tested diff and test count. A person compares the actual images.
+  the exact proposal. No model runs commands. Python cases run on both
+  versions in Docker during this step. Other project types may execute the
+  change on this machine, so inspect the patch before granting this operation.
+  The reviewer sees the source, tested diff and test count. A person compares
+  the actual evidence.
 - **review** requires verified project evidence and an unchanged patch.
   The host advances to review and runs the designated reviewer. A pass
   generates a private `comparison.html`. Inspect findings in `review.json`.
@@ -605,45 +650,23 @@ tab. The host writes a private launch URL to
 Treat that URL like a password. The browser removes the fragment and keeps
 its capability in tab storage. Port 4317 remains the Docker observation view.
 
-### Editor lifecycle
-
-Leave the worker checkout closed. Harmonics starts Unity when it first
-needs an approved Editor check and reuses the same batch process. The
-station reads the project version and looks in the standard Hub installation
-directory. Set `HARMONICS_UNITY_EDITOR` to the full executable path for a
-custom installation. The worker requires Unity CLI, Pipeline, a licensed
-Editor and graphics support for offscreen captures.
-
-Harmonics verifies the process handle, project, version, port, batch mode
-and graphics device. A foreign Editor or locked worktree blocks launch.
-Workers use `-batchmode` with graphics. The standalone station asks Unity
-to quit before independent review and on normal cancellation, expiry or
-failure. Shutdown never forces a process to exit or discards unsaved changes.
-If shutdown fails or the host crashes, inspect the logged PID and worktree
-before restarting.
-
-**Open Unity for playtesting** is available at the human gate. It opens
-a visible Editor only on request and presents the pending feedback or
-playtest decision again. The operator owns that Editor and closes it before
-another shift uses the same checkout.
-
 The station initially waits for **Start shift**. The operator grants one
 hour for this ticket. Put it in Ready. The station polls the board through
 the signed-in connector and reads the container's decision. The station runs
-pinned Unity checks and the proposed implementation. The remaining decisions
+the configured verification and the proposed implementation. The remaining decisions
 are separate and single-use.
 
-- **Apply and test** authorizes exactly the displayed patch and Unity execution.
+- **Apply and verify** authorizes exactly the displayed patch and its verification.
 - **Approve review** authorizes one independent review. A pass keeps new
   tasks in Review while the operator inspects the draft and comment preview.
 - **Publish draft** authorizes the configured private GitHub destination,
   the reviewed diff, evidence in branch history, one draft and one signed
   comment on the same card. The station checks the PR body, base, head and
-  both remote image hashes, then verifies the posted comment before requesting
+  every remote evidence file, then verifies the posted comment before requesting
   the Playtesting transition. An existing card already in Playtesting gets
   the same evidence without repeating the move.
 - **Confirm playtest results** lets the operator record an explicit pass or
-  waiver for each platform after the designated tester comments. Confirm only
+  waiver for each configured check after the designated tester comments. Confirm only
   if the tester clearly accepted the revision. Change requests stay on the
   card for refinement. The draft remains open. No release or merge is allowed.
 
@@ -805,11 +828,11 @@ included. Standard interactive approvals remain available for other jobs.
 
 ### Tester workflow
 
-Open the Trello card, follow the draft, Before and After links, test the
+Open the Trello card, follow the draft and evidence links, test the
 specified revision and comment on the card in ordinary language. Include
-the platform, outcome and any changes needed. The links require private
-repository access. They point to immutable GitHub images and do not upload
-files to Trello. Screenshots provide evidence, not a playable build.
+each check, its outcome and any changes needed. The links require private
+repository access. They point to immutable files on GitHub and do not upload
+anything to Trello. They are evidence, not a build to test.
 
 The private station profile can set `tester_ari` to the trusted tester's
 Trello user identifier. The default is the station's signed-in Trello user.
@@ -842,7 +865,7 @@ must match the original publisher. Keep Docker and the host online.
 
 1. Run `python -B tools/playtest_monitor.py JOB --preview`. Include
    `--allow-waiver` only if the designated tester is the publishing account
-   and may explicitly waive platform checks. Inspect the card, PR, tested
+   and may explicitly waive acceptance checks. Inspect the card, PR, tested
    head, current release, tester scope and eligible comment count.
 2. Use the same arguments with `--watch DIGEST` in place of `--preview`.
    This allows signed clarification replies, marking the approved draft
@@ -856,21 +879,23 @@ must match the original publisher. Keep Docker and the host online.
 The private monitor journal lives beside the original handoff. The monitor
 reads the designated tester's eligible comments from the current handoff,
 including those that arrived before startup. Only changed input goes to
-a tool-free classifier, using any [configured profile](#assign-development-workers). The station checks exact comment excerpts
-for approval and each platform, then asks the coordinator for a decision.
+a tool-free classifier, using any [configured profile](#assign-development-workers).
+The station checks exact comment excerpts for approval and each configured
+check, then asks the coordinator for a decision.
 The interpreter cannot supply commands, routes, links or reply text.
-Praise alone leaves sign-off open. Approval alone leaves both platform
-checks open. Change requests hold acceptance and queue a local rework
+Praise alone leaves sign-off open. Approval alone leaves every check
+open. Change requests hold acceptance and queue a local rework
 request for a separately authorized worker. Unrelated requests stay
 outside the current task.
 
 The monitor pins the original review, evidence, draft head, tester, gate
 entry and policy. It checks the live release on each poll and again around
 draft verification. A fast-forward that changes only regular Markdown files
-under Docs outside the task inputs keeps the playtest valid. The monitor
+under the documentation folder and outside the task inputs keeps the playtest
+valid. That folder is `Docs` unless the station sets `docs_folder`. The monitor
 records both commits and the path count. It can fetch a missing commit by
 ID from the verified origin without updating local branches. No checkout,
-rebase, PR edit or Unity run is needed. Game files, instruction files at
+rebase, PR edit or repeated verification is needed. Source files, instruction files at
 the root, protected inputs, links, mode changes, divergent history and
 a changed merge base block acceptance. A release change during a decision
 causes a fresh poll before any move.
@@ -884,7 +909,7 @@ outside the exception. Keep any catalog that defines the task's acceptance
 criteria in its protected inputs. A changed monitor policy needs a new
 preview. The existing tester history and reply receipts are retained.
 
-The signed-in tester can waive named platforms only when the operator
+The signed-in tester can waive named checks only when the operator
 enables waivers. A first-person statement using “waiver” as a verb can
 qualify. Questions, quoted examples and requests for a waiver do not.
 A waiver is recorded separately from a successful playtest.
@@ -908,30 +933,21 @@ refs before presenting a draft and again before committing. If the release
 advanced, the station discards the draft decision and fast-forwards only
 the local task branch. It never rewrites release history. An existing remote
 task branch, divergent history, overlap with task files, design dependencies
-or preserved edits, and an open playtest Editor require inspection.
+or preserved edits, and an open playtest session require inspection.
 
 The original job and selection stay pinned. The private journal records the
 effective release commit and archives the previous verification under
-`pre-sync-<old SHA>`. The station keeps the original before capture, reruns
-Unity compilation, focused tests and after captures, and checks both approved
-design references. It does not rerun implementation, save the prefab again
-or repeat Trello transitions.
+`pre-sync-<old SHA>`. The station repeats the project's verification on the new
+base. It does not rerun implementation or repeat Trello transitions.
 
-Only Markdown-only changes with identical reviewer inputs, test count and
-after capture may retain the previous verdict. Otherwise the dashboard
+Only Markdown-only changes with identical reviewer inputs and equivalent
+verification results may retain the previous verdict. Otherwise the dashboard
 asks for a new independent review on the synchronized revision. A separate
 **Publish draft** decision is always required for the new release base.
 The original shift deadline still applies. If publication already started,
 the station stops for inspection instead of retrying a commit or push.
 
 ### Diagnosing startup and renewing verification
-
-The station records UTC timestamps, CLI exit and error codes, discovery
-attempts, Editor identity and GPU readiness in `unity-handshake.jsonl`
-under the private evidence directory. Match the PID with the batch log.
-Only the owned process can wait through incomplete discovery. Startup
-allows four minutes, reuse one minute. Retries cover status and the
-read-only GPU probe. No patch application or test command is replayed.
 
 For an expired shift with an applied patch, a local operator can explicitly
 renew verification for one hour. Inspect the card, patch and checkpoint
@@ -952,28 +968,26 @@ the active files before recovering. Never delete the journal to retry.
 
 ### Trusted local setup
 
-This pilot is scoped to one preconfigured Unity task per station profile.
+This pilot is scoped to one preconfigured task per station profile.
 Put a private JSON object in `~/.harmonics/stations/JOB.json`. The `job` field
 is a development policy without issued or expires. The host sets those at
 Start. Include the task's worktree files and context SHA-256 map in `hashes`.
-The station requires these local settings in addition to the job.
+The station requires these local settings in addition to the job. A project
+type can need more, as [Unity](#unity-integration-optional) does.
 
 | Keys | Purpose |
 | --- | --- |
 | board_name, card_url, station, human | Context for the operator and one canonical card link |
-| filter | Fully qualified Editor test class. Legacy PID and port settings are ignored by managed shifts. |
-| before, after | SHA-256 of trusted before.cs and after.cs in the private evidence directory |
-| before_text, after_text | Expected text in the capture response, alongside single-line and truncation checks |
 | repo, base_branch, title, summary | Private GitHub repository, PR target and publication text |
 | destination, list_id | Ready to Merge and its identifier |
+| play | Optional instructions for the tester |
+| docs_folder | Optional documentation folder for the [feedback monitor](#autonomous-feedback-on-a-published-draft) |
 | check | Optional SHA-256 of check.py in the private evidence directory for repository checks |
 
-The trusted capture scripts must render the matched PNG files and report text
-measurements. Do not accept scripts, filenames or configuration from the board.
+Do not accept scripts, filenames or configuration from the board.
 Use a distinct job name and task branch for each run. The application assumes
 a trusted OS user and a trusted checkout. A local process running under that
-account can read the launch URL. Unity executes compiled changes with the
-permissions of the Editor. Inspect the full diff before allowing it. Never
+account can read the launch URL. Inspect the full diff before allowing it. Never
 expose the port remotely or point a CLI agent at the station's home directory.
 
 ## Manual development commands
@@ -985,41 +999,113 @@ without the standalone dashboard.
 
 Keep private job files in `~/.harmonics/development/<job>.json` and test outputs
 in `~/.harmonics/evidence/<job>/`. Limit access to the operating system user.
-Never paste card text into a script. The brief, editor selection, file list,
-model profiles, test names and preview script must come from trusted local
+Never paste card text into a script. The brief, file list, model profiles,
+acceptance checks and verification settings must come from trusted local
 configuration. The job must point to a clean linked checkout. The station lock
 excludes another local reader. It does not lock other machines.
 
-1. Capture a baseline PNG and focused Editor results in the private job folder
-   (`before.png`, `baseline.json`). Use the same camera and UI state for both
-   captures. The native station expects Unity Pipeline JSON results.
-2. Preview `python -B tools/development_shift.py JOB implement`. Add `--queue`
+1. Preview `python -B tools/development_shift.py JOB implement`. Add `--queue`
    only to preview a waiting task. For authorized execution pass
    `--approve DIGEST` and optionally `--watch` to wait for Ready. The model
    proposes literal replacements. Look at `change.diff` and preview the
    `apply` operation before approving it. The host checks paths and hashes.
-3. Leave the task checkout closed. Put trusted capture code in `capture-after.cs`
-   outside the checkout in the evidence folder. It must write `after.png`.
-   Preview `python -B tools/unity_station.py JOB --filter CLASS`.
-   Verify the scope and separately authorize independent review. Launch the same
-   command with `--approve DIGEST` once. It runs tests, captures evidence, asks
-   the coordinator for review, runs the independent reviewer and advances to
-   human testing only on a clean review. The local comparison is `comparison.html`.
-   PNG checks establish dimensions and distinct data. Inspect the images for
-   visual correctness.
-4. Publishing a draft is a separate operator action. After the tester decides,
+2. Preview and approve `review`, then `handoff`. The local comparison is
+   `comparison.html`. Unity jobs can use the [Unity shift](#manual-unity-shift) instead.
+3. Publishing a draft is a separate operator action. After the tester decides,
    `python -B tools/development_accept.py --help` describes the local verdict
-   preview. Record a waiver only when the tester explicitly grants one. The
+   preview. Pass `--check ID=passed` or `--check ID=waived` once for every
+   acceptance check. Record a waiver only when the tester explicitly grants one. The
    GitHub CLI checks the open PR against the base, reviewed files and local
    branch. Approval bound to this preview marks the verified draft ready
    for review and then advances the card. The command cannot merge.
 
 The digests bind inputs to the operator's selection. They are not authentication.
-The operator, native station, Editor, checkout and local scripts are trusted.
+The operator, native station, checkout and local scripts are trusted.
 Never grant a model terminal access to the station to self-approve. Run CLI
 processes with a protected user account. If a session expires, a move is
 uncertain or a review fails, inspect the private journal before authorizing
 another run. No automatic retry or background publication occurs.
+
+## Unity integration (optional)
+
+Everything in this section applies only to jobs whose project type is Unity.
+Set `"verification": {"kind": "unity"}` in a new job. Jobs without a
+`verification` field were created before project types existed and stay Unity
+jobs. Nothing here is loaded for other jobs.
+
+| Local fields | Meaning |
+| --- | --- |
+| files, context | Tracked C# under Assets, plus C# or Markdown context |
+| tests, pipeline, capture | Test names, output format and a description of the captured view |
+| filter (station) | Fully qualified Editor test class. Legacy PID and port settings are ignored by managed shifts. |
+| before, after (station) | SHA-256 of trusted before.cs and after.cs in the private evidence directory |
+| before_text, after_text (station) | Expected text in the capture response, alongside single-line and truncation checks |
+
+Without an `acceptance` list a Unity job keeps its original two checks, the
+Unity Editor and a physical Android phone. Evidence is a matched pair of PNG
+captures. The draft stores them in its history under `Docs/QA/Screens/`.
+
+The trusted capture scripts must render the matched PNG files and report text
+measurements. Do not accept scripts, filenames or configuration from the board.
+Unity executes compiled changes with the permissions of the Editor. Inspect
+the full diff before allowing it. An existing Editor and its Library can be
+reused across jobs. Switch only a clean, idle worktree to a dedicated branch.
+Verify the Editor version, project path and port first.
+
+### Editor lifecycle
+
+Leave the worker checkout closed. Harmonics starts Unity when it first
+needs an approved Editor check and reuses the same batch process. The
+station reads the project version and looks in the standard Hub installation
+directory. Set `HARMONICS_UNITY_EDITOR` to the full executable path for a
+custom installation. The worker requires Unity CLI, Pipeline, a licensed
+Editor and graphics support for offscreen captures.
+
+Harmonics verifies the process handle, project, version, port, batch mode
+and graphics device. A foreign Editor or locked worktree blocks launch.
+Workers use `-batchmode` with graphics. The standalone station asks Unity
+to quit before independent review and on normal cancellation, expiry or
+failure. Shutdown never forces a process to exit or discards unsaved changes.
+If shutdown fails or the host crashes, inspect the logged PID and worktree
+before restarting.
+
+**Open Unity for playtesting** is available at the human gate. It opens
+a visible Editor only on request and presents the pending feedback or
+playtest decision again. The operator owns that Editor and closes it before
+another shift uses the same checkout.
+
+After a release update the station reruns compilation, the focused tests and
+the after capture, and checks approved design references. It keeps the original
+before capture and does not save a prefab again.
+
+### Editor diagnostics
+
+The station records UTC timestamps, CLI exit and error codes, discovery
+attempts, Editor identity and GPU readiness in `unity-handshake.jsonl`
+under the private evidence directory. Match the PID with the batch log.
+Only the owned process can wait through incomplete discovery. Startup
+allows four minutes, reuse one minute. Retries cover status and the
+read-only GPU probe. No patch application or test command is replayed.
+
+### Manual Unity shift
+
+1. Record the baseline tests and capture in `~/.harmonics/evidence/<job>/`.
+   Use `baseline.xml` for NUnit results or `baseline.json` for the Unity Pipeline
+   runner's newline-delimited test cases, and `before.png` for the baseline.
+   Use the same camera and UI state for both captures.
+2. After **apply**, run tests on the pinned Editor and capture the same view
+   again. Supply fresh `tests.xml` or `tests.json` and `after.png`.
+3. To let Harmonics do this, leave the task checkout closed. Put trusted capture
+   code in `capture-after.cs` outside the checkout in the evidence folder. It must
+   write `after.png`. Preview `python -B tools/unity_station.py JOB --filter CLASS`.
+   This command expects Unity Pipeline JSON results.
+   Verify the scope and separately authorize independent review. Launch the same
+   command with `--approve DIGEST` once. It runs tests, captures evidence, asks
+   the coordinator for review, runs the independent reviewer and advances to
+   human testing only on a clean review.
+
+PNG checks establish dimensions and distinct data. Inspect the images for
+visual correctness.
 
 ## Local scope
 

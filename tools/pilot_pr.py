@@ -9,6 +9,7 @@ import sys
 import development as dev
 import github_app
 import github_review
+import worker_roles
 from board_connections import ReadError, require
 from stage_flow import utc
 
@@ -89,6 +90,10 @@ class Draft:
                 j.s["reviewed"]["evidence"] == dev.evidence(j.folder, j.p) and
                 j.s["reviewed"]["patch"] == j.s["patch"] and j.s["reports"][-1]["result"] == "pass" and
                 not self.git("ls-files", "--", self.dir), "Publication scope no longer matches review")
+        review = worker_roles.saved_review(j.s)
+        if "design" in j.p:
+            import design_handoff as design
+            design.independent(j.p, review)
         self.remote()
         return dict(repo=self.repo, target=self.target, base=self.base, branch=self.source,
                     patch=j.s["patch"], review=j.s["reviewed"], card=j.p["card"], title=self.config["title"],

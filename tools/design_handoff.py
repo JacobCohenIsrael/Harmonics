@@ -8,6 +8,7 @@ import development as dev
 from board_connections import require
 from design_station import Study, SLOTS
 from unity_station import editor
+import worker_roles
 
 
 def selected(policy):
@@ -43,6 +44,14 @@ def selected(policy):
 def verify(policy):
     spec = policy["design"]
     require(selected(policy) == spec["approved"], "Design changed since shift setup")
+    independent(policy, worker_roles.resolve(policy)[1])
+
+
+def independent(policy, reviewer):
+    author = Study(policy["design"]["study"]).author()
+    require(not worker_roles.same_model(author, reviewer),
+            "The model that wrote the design options cannot review them. Assign another review model")
+    worker_roles.independence(author, reviewer)
 
 
 def validate_pair(folder, policy, label, raw):

@@ -8,6 +8,21 @@ ACTORS = {"codex": "Codex CLI", "claude": "Claude CLI"}
 LABELS = {"cross-provider": "Cross-provider review", "cross-model": "Cross-model review"}
 RULE = ("Implementation and review need two different models. Configure a second model, "
         "preferably from another provider")
+# These names follow whatever the provider currently ships, so they cannot prove which model ran.
+FLOATING = {"sonnet", "opus", "haiku", "fable", "default", "best", "opusplan"}
+
+
+def release(model):
+    """One name per model. Dated, -latest and .0 spellings of a release are the same model."""
+    plain = re.sub(r"(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest))+$", "", model)
+    return re.sub(r"^(claude-[a-z]+-\d+)-0$", r"\1", plain)
+
+
+def exact_model(model):
+    require(isinstance(model, str), "Invalid worker profile")
+    name = release(re.sub(r"\[[^\]]*\]$", "", model.strip().lower())).removeprefix("claude-")
+    require(name not in FLOATING, "A model alias can change or hide a repeated model. Use the exact model ID")
+    return model
 
 
 def profiles(policy):
@@ -24,11 +39,13 @@ def profiles(policy):
                         and r["provider"] in ACTORS for r in rows)
                 and len({r["name"] for r in rows}) == len(rows), "Invalid worker profiles")
     else:
-        rows = [dict(policy[k], name=k, provider=k) if isinstance(policy[k], dict) else {}
+        rows = [dict(name=k, provider=k, **{f: policy[k].get(f) for f in ("model", "effort")})
+                if isinstance(policy[k], dict) else {}
                 for k in ACTORS if k in policy]
     require(rows, "No worker profiles configured")
     for row in rows:
-        require(isinstance(row.get("model"), str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,70}", row["model"])
+        exact_model(row.get("model"))
+        require(re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,70}", row["model"])
                 and row.get("effort") in ("low", "medium", "high"), "Invalid worker profile")
     return rows
 
@@ -41,14 +58,28 @@ def matching(rows, name):
 
 
 def same_model(a, b):
-    # A dated release and its undated name are one model.
-    plain = [re.sub(r"-(?:\d{8}|latest)$", "", worker["model"]) for worker in (a, b)]
-    return plain[0] == plain[1]
+    return release(a["model"]) == release(b["model"])
 
 
 def independence(author, reviewer):
+    for worker in (author, reviewer):
+        exact_model(worker["model"])
     require(not same_model(author, reviewer), RULE)
     return "cross-model" if author["actor"] == reviewer["actor"] else "cross-provider"
+
+
+def saved_review(state):
+    """Check the stored receipts again. A passed review must come from another model and session."""
+    author, reports = state.get("implementation"), state["reports"]
+    require(author and len(reports) == 2 and all(reports[0].get(k) == author.get(k)
+            for k in ("actor", "model", "session")), "Saved implementation receipt changed")
+    review = reports[1]
+    require(author.get("session") and review.get("session") not in (None, author["session"]),
+            "Saved review needs a separate session")
+    relation = independence(author, review)
+    # Receipts from before the relation was recorded have no label.
+    require(review.get("independence", relation) == relation, "Saved review receipt changed")
+    return review
 
 
 def resolve(policy):

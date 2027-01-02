@@ -69,6 +69,8 @@ class Development(TrelloDrill):
         if self.s.get("release_sync"):
             self.checkout = dev.Checkout(dict(p, base=self.s["release_sync"]["head"]))
         self.flow = Handoffs(self.route, self.j, self.run_worker)
+        if len(self.s["reports"]) > 1:
+            worker_roles.saved_review(self.s)
         self.allowed()
 
     def allowed(self):
@@ -179,6 +181,9 @@ class Development(TrelloDrill):
 
     def dispatch(self, role, task):
         worker = next(w for w in self.workers if w["role"] == role)
+        if role == "review" and "design" in self.p:
+            import design_handoff as design
+            design.independent(self.p, worker)
         meta, result = self.call(worker, task)
         require(all(meta.get(k) == worker[k] for k in ("actor", "model", "effort")) and meta.get("session"),
                 "Session does not match the approved worker")

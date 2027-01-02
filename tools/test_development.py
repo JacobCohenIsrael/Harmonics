@@ -234,3 +234,9 @@ class DevelopmentTests(TestCase):
         self.assertNotEqual(called[0]["model"], called[1]["model"])
         self.assertEqual(build().s["reports"][1]["independence"], relation)
         self.assertIn(relation.capitalize(), build().s["reports"][1]["summary"])
+        # A stored review by the implementation model stops the next start.
+        job = build()
+        job.s["reports"][1].update(model=job.s["implementation"]["model"])
+        job.j.save()
+        with self.assertRaisesRegex(ReadError, "two different models"):
+            build()

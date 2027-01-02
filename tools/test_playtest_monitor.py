@@ -1,6 +1,7 @@
 """No live board, CLI, game or PR access."""
 import json
 from types import SimpleNamespace
+import time
 from unittest import TestCase, mock
 from uuid import uuid4
 
@@ -155,18 +156,39 @@ class InterpreterTests(TestCase):
             return found["editor"], found["device"], language.supported(dict(answer,intent="approve"),messages,CHECKS)
         for text in ("I wouldn't waive Android.","We haven't agreed to waive Android.","I haven't decided whether to waive Android.",
                      "I refuse to waive Android.","Waiving Android isn't an option.","Let's talk before waiving Android.",
-                     "Do I have to waive Android","Android waiver","Sam and I waive Android","We meet tomorrow and skip Android"):
+                     "Do I have to waive Android","Android waiver","Sam and I waive Android","We meet tomorrow and skip Android",
+                     "I wouldn't\nskip Android.","I waive Android\nprovided QA agrees.","I waive Android for this meeting.",
+                     "I waive Android for this","Skip Android Editor"):
             with self.subTest(text=text):
                 self.assertNotEqual(read("Editor passed. "+text)[1:],("waived",True))
                 self.assertFalse(read("Editor passed. "+text)[2])
         for text in ("Editor passed. I waive Android.","Editor passed, skip Android","Editor passed and we waive Android testing",
-                     "Editor passed. I waive Android for this revision."):
+                     "Editor passed. I waive Android for this revision.","Editor passed\nI waive Android",
+                     "Editor passed\nI waive Android\nThis build works great"):
             with self.subTest(text=text):
                 self.assertEqual(read(text),("passed","waived",True))
         self.assertEqual(read("I waive Editor and Android.","waived"),("waived","waived",True))
         checks = acceptance_checks.of(dict(acceptance=[dict(id=k,label=k,words=[k]) for k in ("browser","cli")]))
         self.assertEqual(checks.given("I waive Browser and CLI",acceptance_checks.WAIVE),{"browser","cli"})
         self.assertEqual(checks.given("Skip Browser and test CLI",acceptance_checks.WAIVE),{"browser"})
+
+    def test_long_comments_are_read_quickly(self):
+        checks = acceptance_checks.of(dict(acceptance=[dict(id=k,label=k,words=w) for k, w in
+                                                       (("android",["android","a","aa"]),("editor",["editor"]))]))
+        start = time.monotonic()
+        for part in ("Android ","android, ","Android and the ","and ","waive ","skip Android ","I waiver a","a","aa ","'a ","“a ","\" ",
+                     "> ","\n","on Android ","both the ","for this revision ","physical "):
+            for lead, tail in (("skip ","tomorrow"),("I waiver ","tomorrow"),("","passed on")):
+                text = (lead+part*2000)[:2000-len(tail)]+tail
+                for rows in (CHECKS,checks):
+                    fields = {i+end:(text if end else "waived") for i in rows.ids for end in ("","_quote")}
+                    answer = dict(fields,intent="approve",approval=text)
+                    for label in ("waived","passed"):
+                        language.decide(dict(answer,**{i:label for i in rows.ids}),[text],True,rows)
+                        saved = {i:label for i in rows.ids}
+                        language.supported(dict(rows.pack(saved),intent="approve"),[text],rows)
+                    checks.unclear([text])
+        self.assertLess(time.monotonic()-start,30)
 
     def test_untested_quoted_or_unfinished_checks_do_not_pass(self):
         def read(text, messages=None):

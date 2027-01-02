@@ -198,7 +198,7 @@ class StationTests(TestCase):
                  codex=dict(model="example",effort="medium"),claude=dict(model="reviewer",effort="medium"))
         target_file, edit = "Assets/Example.cs", EDIT
         results = dict(editor="passed",device="waived")
-        verdict = "Editor passed. I waive Android for this fixture."
+        verdict = "Editor passed. I waive Android for this revision."
         artifacts = ("before.png","after.png")
         if python:
             # No engine, images or platform defaults. The same station runs the whole job.
@@ -216,7 +216,7 @@ class StationTests(TestCase):
                      acceptance=[dict(id="browser",label="Desktop browser",words=["browser"]),
                                  dict(id="cli",label="Command line",words=["command line"])])
             results = dict(browser="passed",cli="waived")
-            verdict = "Browser passed. I waive the command line for this fixture."
+            verdict = "Browser passed. I waive the command line for this revision."
             artifacts = ("comparison.md",)
             runs = []
             def run_cases(image_id,source,function,inputs):

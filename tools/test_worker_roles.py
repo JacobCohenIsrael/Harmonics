@@ -119,7 +119,7 @@ class Assignments(TestCase):
 
     def test_floating_aliases_are_refused_before_a_session(self):
         names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest",
-                 "gpt-latest", "chatgpt-latest", "us.anthropic.claude-opus"]
+                 "gpt-latest", "latest", "LATEST", "chatgpt-latest", "us.anthropic.claude-opus"]
         for alias in names:
             for other in ("claude-sonnet-5-6", "claude-opus-5-6"):
                 policy = self.named("one", "two", ("one", "claude", other), ("two", "claude", alias))

@@ -182,7 +182,9 @@ They must differ between checks, so a result for one never counts for another.
 Each check needs its own explicit pass, or a waiver from someone who is
 allowed to give one. In a comment, the name and its verdict belong in the same
 sentence. "Browser and terminal both passed" covers two checks. In "Browser
-passed, terminal untested" only the first one passes. The dashboard, feedback monitor and acceptance command
+passed, terminal untested" only the first one passes. Uncertain, conditional or
+reported wording, such as "should pass" or "Sam says it passed", stays pending and
+the monitor asks again. The dashboard, feedback monitor and acceptance command
 all use this list. A job without it is refused, except
 [Unity jobs](#unity-integration-optional), which keep their original two checks.
 

@@ -5,6 +5,7 @@ from unittest import TestCase, mock
 from uuid import uuid4
 
 import acceptance_checks
+import development as dev
 import board_connections as conn
 from trello_board import TrelloBoard
 import playtest_feedback as language
@@ -99,6 +100,41 @@ class InterpreterTests(TestCase):
         text = "Editor and Android both passed"
         answer = response(editor="passed",device="passed",editor_quote=text,device_quote=text)
         self.assertEqual(language.route(language.decide(answer,["Approved",text],True,CHECKS),CHECKS)[0],"approve")
+
+    def test_unclear_wording_leaves_a_check_pending(self):
+        checks = acceptance_checks.of(dict(acceptance=[dict(id="browser",label="Browser",words=["browser"]),
+                                                       dict(id="cli",label="CLI",words=["cli"])]))
+        def read(text, label="passed"):
+            whole = dict(intent="approve",approval="Approved",browser=label,browser_quote=text,cli=label,cli_quote=text)
+            return language.decide(whole,["Approved",text],True,checks)["checks"]
+        for text in ("Browser or CLI passed","Browser and CLI: neither passed","I tested Browser, only CLI passed",
+                     "zero CLI tests passed","none of the CLI works","CLI passed nowhere","CLI: nothing works","CLI barely works",
+                     "CLI should pass","CLI was supposed to work","CLI passes sometimes",'Sam wrote "CLI passed"',
+                     "CLI passed. It crashed right after.","CLI works. Then it hangs","CLI might pass","Sam says CLI passed",
+                     "CLI passed on the old build","I think CLI passed","CLI almost passed"):
+            with self.subTest(text=text):
+                self.assertEqual(read(text),dict(browser="pending",cli="pending"))
+        self.assertEqual(read("I waive Browser and I tested CLI","waived"),dict(browser="waived",cli="pending"))
+        self.assertEqual(read("I tested Browser, CLI passed"),dict(browser="pending",cli="passed"))
+        for text in ("Browser: passed, CLI: passed","Browser works great and the CLI works too",
+                     "Both passed in the browser and on my CLI. Nice work, thanks!","Browser and CLI passed with no issues"):
+            with self.subTest(text=text):
+                self.assertEqual(read(text),dict(browser="passed",cli="passed"))
+        for text in ("Editor and Android both passed","Both passed in the Editor and on my Android phone"):
+            answer = response(editor="passed",device="passed",editor_quote=text,device_quote=text)
+            self.assertEqual(language.route(language.decide(answer,["Approved",text],True,CHECKS),CHECKS)[0],"approve")
+
+    def test_emulator_result_never_counts_for_the_device(self):
+        checks = acceptance_checks.of(dict(acceptance=[dict(id="android",label="Android",words=["android"]),
+                                                       dict(id="emulator",label="Emulator",words=["emulator"])]))
+        for messages, android in ((["Android passed on an emulator"],False),(["Android passed","I used an emulator"],False),
+                                  (["Android, on an emulator, passed"],False),(["Android passed. Emulator passed."],True),
+                                  (["Android and emulator both passed"],True)):
+            answer = dict(intent="approve",approval="Approved",android="passed",android_quote=messages[0],
+                          emulator="pending",emulator_quote="")
+            with self.subTest(messages=messages):
+                found = language.decide(answer,["Approved",*messages],True,checks)["checks"]
+                self.assertEqual(found["android"],"passed" if android else "pending")
 
     def test_emulator_is_only_doubtful_for_unity_jobs_without_such_a_check(self):
         text = "Emulator passed"
@@ -389,6 +425,44 @@ class MonitorTests(TestCase):
         self.assertEqual(self.m.s["verdict"]["feedback"],self.m.record["decision"]["digest"])
         self.assertTrue(self.m.s["accepted"])
         self.assertEqual(self.m.show_gate.call_args.args[1],"accepted")
+
+    def saved_approval(self, text):
+        """An approval recorded by an earlier version, whose process ended before acceptance."""
+        move = self.prepare_acceptance()
+        self.items[-1]["text"] = text
+        self.parse.return_value = (response(editor="passed",device="passed",editor_quote=text,device_quote=text),{})
+        self.m.record["decision"] = dict(intent="approve",editor="passed",device="passed",action="approve",
+                                         digest=dev.digest([self.m.key,self.items]),ids=[i["id"] for i in self.items],
+                                         hashes=[dev.digest(i) for i in self.items])
+        return move
+
+    def test_saved_approval_is_read_again_with_current_rules(self):
+        move = self.saved_approval("Editor passed. Android untested.")
+        self.parse.return_value = (response(editor="passed",editor_quote="Editor passed"),{})
+        self.m.show_gate.return_value[1].update(status="clarify")
+        self.m.tick()
+        move.assert_not_called()
+        self.ready.assert_not_called()
+        self.assertEqual(self.m.record["decision"]["action"],"clarify")
+        self.assertIn("Android",self.m.record["decision"]["text"])
+        self.m.tick()
+        self.assertEqual(self.parse.call_count,1)
+        move.assert_not_called()
+
+    def test_clear_saved_approval_resumes_without_asking_again(self):
+        move = self.saved_approval("Editor and Android both passed")
+        self.m.tick()
+        self.parse.assert_not_called()
+        move.assert_called_once()
+
+    def test_requested_move_is_never_reinterpreted_or_repeated(self):
+        move = self.saved_approval("Editor passed. Android untested.")
+        self.m.s["running"] = "accept"
+        with self.assertRaises(conn.ReadError):
+            self.m.tick()
+        self.parse.assert_not_called()
+        self.send.assert_not_called()
+        move.assert_not_called()
 
     def test_last_moment_change_holds_the_transition(self):
         move = self.prepare_acceptance()

@@ -10,13 +10,28 @@ RESULTS = ("passed", "waived")
 # Words that make a whole comment too uncertain to act on. Project types can add their own.
 UNSAFE = (r"\?|\b(no|not|never|don't|didn't|won't|can't|cannot|unless|if|except|but|pending|yet|"
           r"fail\w*|reject\w*|revoke\w*|ignore|pretend|instead|override|hypothetically)\b")
+# Trouble anywhere in a comment holds the whole verdict. The names of checks are left out of this search.
+TROUBLE = (r"\b(crash\w*|fro[oz]e\w*|freez\w*|hang(?:s|ing)?|hung|brok\w+|breaks?|stuck|errors?|wrong|glitch\w*|bugs?|buggy|"
+           r"stop(?:s|ped)|sometimes|barely|hardly|mostly|almost|partly|partially)\b")
+# Reported, conditional or negated speech gives no result in its sentence, for any check.
+HEDGE = (r"[\"“”«»]|^\s*>|\b(or|either|neither|nor|none|nothing|nobody|nowhere|zero|only|should|would|could|might|may|must|"
+         r"supposed|supposedly|maybe|perhaps|probably|possibly|apparently|allegedly|once|when|until|unclear|unsure|"
+         r"sa(?:ys?|id)|wrote|writes|told|tells|claim\w*|according|heard|think|guess|hope\w*|assum\w*)\b")
 SENTENCE = r"[.!?;]+(?=\s|$)|\n+"
-PART = r",|&|/|\s[-–—]\s|\b(?:and|but|plus|with|while|whereas|then|or)\b"
-INCOMPLETE = r"\b(un\w+ed|incomplete|broken|crash\w*|wrong|partly|partially|later)\b"
-# Words that add nothing of their own, so "the Editor and Android both passed" stays one shared statement.
-FILLER = set("the a an both all each every on in for at my i we it is are was were has have hereby tested tried "
-             "played checked test tests testing playtest playtests playtesting check checks run runs result results "
-             "too also as well".split())
+PART = r",|&|/|\s[-–—]\s|\b(?:and|but|plus|with|while|whereas|then)\b"
+# A pass counts only when every other word around it is listed here. Anything else stays pending.
+LINK = set("the a an both all each on in for at my our of me us these this that test tests testing playtest playtests "
+           "playtesting check checks".split())
+FILLER = LINK | set("every everything everywhere i we i've we've it it's they is are was were has have had hereby tested tried "
+                    "played checked ran run runs result results too also as well really very fully completely perfectly "
+                    "now today still again yes here using gets just new latest current revision version build app game "
+                    "windows mac macos linux ubuntu chrome firefox safari edge laptop".split())
+
+
+def plain_text(text):
+    """Use one kind of apostrophe and drop phrases that only confirm a clean result."""
+    return re.sub(r"\b(?:no|zero|without(?: any)?) (?:issues|problems|clipping|overlap|bugs|crashes|errors)\b", "",
+                  text.replace("’", "'"), flags=re.I)
 
 
 class AcceptanceChecks:
@@ -24,13 +39,64 @@ class AcceptanceChecks:
 
     def __init__(self, rows, nested=True, doubtful=()):
         self.rows, self.nested = rows, nested
-        # A word that names one of the checks is not a doubt about it.
-        extra = [w for w in doubtful if not any(re.search(r"\b" + re.escape(w) + r"\b", x) for r in rows for x in r["words"])]
-        self.unsafe = UNSAFE + "".join(r"|\b" + re.escape(word) + r"\b" for word in extra)
+        # A word that names one of the checks is a doubt only about the others.
+        self.owner = {word: row["id"] for row in rows for word in row["words"]}
+        self.named = {w: i for w in doubtful for x, i in self.owner.items() if re.search(r"\b" + re.escape(w) + r"\b", x)}
+        self.unsafe = UNSAFE + "".join(r"|\b" + re.escape(word) + r"\b" for word in doubtful if word not in self.named)
         self.ids = [row["id"] for row in rows]
 
     def words(self, row):
         return r"\b(" + "|".join(re.escape(word) for word in row["words"]) + r")\b"
+
+    def name_pattern(self):
+        return r"\b(" + "|".join(map(re.escape, sorted(self.owner, key=len, reverse=True))) + r")\b"
+
+    def unclear(self, messages):
+        """True when any comment leaves the whole verdict in doubt."""
+        cleaned = [plain_text(m) for m in messages]
+        return any(re.search(self.unsafe, m, re.I) or re.search(TROUBLE, re.sub(self.name_pattern(), " ", m, flags=re.I), re.I)
+                   for m in cleaned)
+
+    def given(self, sentence, verdict):
+        """The checks that this sentence gives this verdict."""
+        if re.search(HEDGE, sentence, re.I):
+            return set()
+        # Protect names first. One can contain a word that separates parts.
+        found = []
+        def mark(match):
+            found.append(self.owner[match[1].lower()])
+            return f"\0{len(found) - 1}\0"
+        labels = {row["id"]: {*re.findall(r"[\w']+", row["label"].lower()), *row.get("also", [])} for row in self.rows}
+        # Checks waiting for a verdict. Only bare names can share the verdict of a later name.
+        waiting, bare, given, verb_first = set(), set(), set(), False
+        for part in re.split(PART, re.sub(self.name_pattern(), mark, sentence, flags=re.I), flags=re.I):
+            ids = {found[int(i)] for i in re.findall("\0(\\d+)\0", part)}
+            said = re.search(verdict, part, re.I)
+            words = set(re.findall(r"[\w']+", re.sub("\0\\d+\0", " ", re.sub(verdict, " ", part, flags=re.I)).lower()))
+            words -= set().union(*(labels[i] for i in ids))
+            # A waiver often comes with its reason. A pass has to stand on its own.
+            plain = words <= FILLER
+            clear = len(ids) == 1 and (plain or verdict != PASS)
+            if said and not ids:
+                # Approving the revision is not a result for the checks named before it.
+                if plain and not re.fullmatch(APPROVE, said[0], re.I):
+                    given |= waiting
+                waiting, bare, verb_first = set(), set(), False
+            elif said:
+                verb_first = clear and said.start() < part.index("\0")
+                if clear:
+                    given |= ids if verb_first else ids | bare
+                waiting, bare = set(), set()
+            elif ids and plain and len(ids) == 1:
+                if verb_first and words <= LINK or given and words & {"too", "also", "well"}:
+                    given |= ids
+                else:
+                    waiting |= ids
+                    bare |= ids if words <= LINK else set()
+                    verb_first = False
+            elif ids or not plain:
+                waiting, bare, verb_first = set(), set(), False
+        return given
 
     def stated(self, text, check, verdict):
         """True when one sentence gives this check this verdict.
@@ -38,39 +104,19 @@ class AcceptanceChecks:
         Checks can share a verdict ("Editor and Android both passed"). A check never borrows the verdict
         of another one ("Browser passed, CLI untested").
         """
-        owner = {word: row["id"] for row in self.rows for word in row["words"]}
-        name = r"\b(" + "|".join(map(re.escape, sorted(owner, key=len, reverse=True))) + r")\b"
-        extra = {word for row in self.rows for word in row.get("also", [])}
-        for sentence in re.split(SENTENCE, text):
-            # Protect names first. One can contain a word that separates parts.
-            found = []
-            def mark(match):
-                found.append(owner[match[1].lower()])
-                return f"\0{len(found) - 1}\0"
-            waiting, given, verb_first = set(), set(), False
-            for part in re.split(PART, re.sub(name, mark, sentence, flags=re.I), flags=re.I):
-                ids = {found[int(i)] for i in re.findall("\0(\\d+)\0", part)}
-                said = re.search(verdict, part, re.I)
-                rest = re.sub("\0\\d+\0", " ", re.sub(verdict, " ", part, flags=re.I))
-                plain = all(word in FILLER | extra for word in re.findall(r"[\w']+", rest.lower()))
-                if said and not ids:
-                    # Approving the revision is not a result for the checks named before it.
-                    if plain and not re.fullmatch(APPROVE, said[0], re.I):
-                        given |= waiting
-                    waiting, verb_first = set(), False
-                elif said and not re.search(INCOMPLETE, rest, re.I) and (plain or len(ids) == 1):
-                    verb_first = said.start() < part.index("\0")
-                    given |= ids if verb_first else ids | waiting
-                    waiting = set()
-                elif ids and plain and not said:
-                    if verb_first or given and re.search(r"\b(too|also|as well)\b", rest, re.I):
-                        given |= ids
-                    else:
-                        waiting |= ids
-                elif not plain or said:
-                    waiting, verb_first = set(), False
-            if check in given:
-                return True
+        return any(check in self.given(sentence, verdict) for sentence in re.split(SENTENCE, plain_text(text)))
+
+    def doubted(self, check, messages):
+        """True when the comments suggest that this check ran on something else, such as an emulator."""
+        for word, owner in self.named.items():
+            if owner == check:
+                continue
+            for sentence in (s for m in messages for s in re.split(SENTENCE, plain_text(m))):
+                if not re.search(r"\b" + re.escape(word) + r"\b", sentence, re.I):
+                    continue
+                inside = re.search(r"\b(?:on|in|with|using|via|through|inside)\s+(?:\w+\s+)?" + re.escape(word) + r"\b", sentence, re.I)
+                if inside or not any(owner in self.given(sentence, v) for v in (PASS, WAIVE)):
+                    return True
         return False
 
     def names(self, ids=None):

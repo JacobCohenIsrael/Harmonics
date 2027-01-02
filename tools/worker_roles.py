@@ -9,7 +9,7 @@ LABELS = {"cross-provider": "Cross-provider review", "cross-model": "Cross-model
 RULE = ("Implementation and review need two different models. Configure a second model, "
         "preferably from another provider")
 # These names follow whatever the provider currently ships, so they cannot prove which model ran.
-FLOATING = {"claude", "gpt", "codex", "sonnet", "opus", "haiku", "fable", "default", "best", "opusplan"}
+FLOATING = {"claude", "gpt", "codex", "sonnet", "opus", "haiku", "fable", "latest", "default", "best", "opusplan"}
 
 
 def release(model):

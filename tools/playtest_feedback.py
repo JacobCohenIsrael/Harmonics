@@ -2,7 +2,7 @@
 import json
 import re
 
-from acceptance_checks import APPROVE, PASS, RESULTS, WAIVE
+from acceptance_checks import APPROVE, PASS, RESULTS, WAIVE, approved
 import worker_cli
 from board_connections import require
 
@@ -74,7 +74,7 @@ def decide(answer, messages, can_waive, checks):
     if intent in ("changes","separate","unclear"):
         return dict(checks.pack(found), intent=intent)
     evidence = answer["approval"]
-    if intent == "approve" and not (evidence and any(evidence in m for m in messages)
+    if intent == "approve" and not (evidence and any(evidence in m and approved(m) for m in messages)
                                     and re.search(APPROVE,evidence,re.I)):
         intent = "positive"
     if checks.unclear(messages):
@@ -91,7 +91,7 @@ def supported(decision, messages, checks):
             return any(checks.stated(m,check,PASS) for m in messages)
         return any(waiver_evidence(m,messages,checks) and
                    checks.stated(m,check,WAIVE if re.search(WAIVE,m,re.I) else r"\bwaiver\b") for m in messages)
-    return (decision["intent"] == "approve" and not checks.unclear(messages) and any(re.search(APPROVE,m,re.I) for m in messages)
+    return (decision["intent"] == "approve" and not checks.unclear(messages) and any(map(approved,messages))
             and all(said(check,result) for check, result in checks.complete(decision).items()))
 
 

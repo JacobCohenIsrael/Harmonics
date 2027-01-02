@@ -129,6 +129,7 @@ class InterpreterTests(TestCase):
                                                        dict(id="emulator",label="Emulator",words=["emulator"])]))
         for messages, android in ((["Android passed on an emulator"],False),(["Android passed","I used an emulator"],False),
                                   (["Android, on an emulator, passed"],False),(["Android passed. Emulator passed."],True),
+                                  (["Android passed. It passed on my Windows emulator."],False),
                                   (["Android and emulator both passed"],True)):
             answer = dict(intent="approve",approval="Approved",android="passed",android_quote=messages[0],
                           emulator="pending",emulator_quote="")
@@ -146,6 +147,48 @@ class InterpreterTests(TestCase):
         text = "Android passed on an emulator"
         answer = response(editor="passed",editor_quote="Editor passed",device="passed",device_quote=text)
         self.assertEqual(language.decide(answer,["Approved","Editor passed",text],True,CHECKS)["intent"],"unclear")
+
+    def test_only_a_direct_statement_waives(self):
+        def read(text, editor="passed", messages=None):
+            answer = response(editor=editor,device="waived",editor_quote=text,device_quote=text)
+            messages = messages or ["Approved",text]
+            found = language.decide(answer,messages,True,CHECKS)
+            return found["editor"], found["device"], language.supported(dict(answer,intent="approve"),messages,CHECKS)
+        for text in ("I wouldn't waive Android.","We haven't agreed to waive Android.","I haven't decided whether to waive Android.",
+                     "I refuse to waive Android.","Waiving Android isn't an option.","Let's talk before waiving Android.",
+                     "Do I have to waive Android","Android waiver","Sam and I waive Android","We meet tomorrow and skip Android"):
+            with self.subTest(text=text):
+                self.assertNotEqual(read("Editor passed. "+text)[1:],("waived",True))
+                self.assertFalse(read("Editor passed. "+text)[2])
+        for text in ("Editor passed. I waive Android.","Editor passed, skip Android","Editor passed and we waive Android testing",
+                     "Editor passed. I waive Android for this revision."):
+            with self.subTest(text=text):
+                self.assertEqual(read(text),("passed","waived",True))
+        self.assertEqual(read("I waive Editor and Android.","waived"),("waived","waived",True))
+        checks = acceptance_checks.of(dict(acceptance=[dict(id=k,label=k,words=[k]) for k in ("browser","cli")]))
+        self.assertEqual(checks.given("I waive Browser and CLI",acceptance_checks.WAIVE),{"browser","cli"})
+        self.assertEqual(checks.given("Skip Browser and test CLI",acceptance_checks.WAIVE),{"browser"})
+
+    def test_untested_quoted_or_unfinished_checks_do_not_pass(self):
+        def read(text, messages=None):
+            answer = response(editor="passed",device="passed",editor_quote=text,device_quote=text)
+            messages = messages or ["Approved",text]
+            action = language.route(language.decide(answer,messages,True,CHECKS),CHECKS)[0]
+            self.assertEqual(language.supported(answer,messages,CHECKS),action=="approve")
+            return action
+        quoted = 'Sam wrote: "Here are the results. Editor and Android both passed. Thanks."'
+        for text in ("Editor passed, I also tested Android.","Editor in testing, Android passed.","Editor testing, Android passed",
+                     quoted,quoted.replace('"',"'"),quoted[:-1],"Sam wrote: “Here you go. Editor and Android both passed.”",
+                     "> Here you go. Editor and Android both passed."):
+            with self.subTest(text=text):
+                self.assertEqual(read(text),"clarify")
+        for quote in ('Sam said "Approved".','"Approved".',"Sam said Approved."):
+            text = quote+" Editor and Android both passed."
+            self.assertEqual(read(text,[text]),"clarify")
+        for text in ("Editor and Android both passed","Editor passed and Android passed","Editor passed and Android too",
+                     "Tested in the Editor and on Android, all good","It's good. Editor and Android both passed, it's great"):
+            with self.subTest(text=text):
+                self.assertEqual(read(text),"approve")
 
     def test_docs_folder_uses_the_exact_project_name(self):
         pr = mock.Mock(base="a"*40)

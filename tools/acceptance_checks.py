@@ -25,6 +25,7 @@ PART = r",|&|/|\s[-–—]\s|\b(?:and|but|plus|with|while|whereas|then)\b"
 # A pass counts only when every other word around it is listed here. Anything else stays pending.
 LINK = set("the a an both all each on in for at my our of me us these this that test tests testing playtest playtests "
            "playtesting check checks".split())
+NOUNS = set("phone test tests testing playtest playtests playtesting check checks".split())
 SAME = set("the a an on in as too also well".split())
 # A bare name can share a later verdict. "Editor testing" can also mean that it is still going on.
 BARE = LINK - {"testing", "playtesting"}
@@ -40,9 +41,9 @@ def plain_text(text):
                   text.replace("’", "'").replace("‘", "'"), flags=re.I)
 
 
-def sentences(text):
+def sentences(text, lines=True):
     """Split a comment. A whole quotation stays one quoted word, however many sentences it holds."""
-    return re.split(SENTENCE, re.sub(QUOTED, '"quoted"', plain_text(text), flags=re.M))
+    return re.split(SENTENCE if lines else r"[.!?;]+(?=\s|$)", re.sub(QUOTED, '"quoted"', plain_text(text), flags=re.M))
 
 
 def approved(text):
@@ -84,19 +85,61 @@ class AcceptanceChecks:
     def labels(self):
         return {row["id"]: {*re.findall(r"[\w']+", row["label"].lower()), *row.get("also", [])} for row in self.rows}
 
-    def waived(self, sentence):
-        """The checks waived by a direct statement: "I waive X", "we waive X" or "skip X". Nothing else waives."""
-        text, found = self.marked(sentence)
-        label = "|".join(map(re.escape, sorted(set().union(*self.labels().values()), key=len, reverse=True)))
-        name = rf"(?:(?:{label})\s+)*\0\d+\0(?:\s+(?:{label}|(?:play)?tests?|(?:play)?testing|checks?))*"
-        clause = (r"(?:^|,|\band\b)\s*(?:(?:I|we)\s+(?:hereby\s+)?(?:waive|waiver|skip)|(?:please\s+)?(?:waive|skip))\s+"
-                  rf"(?:(?:both|all|the|my|our|testing|on|in)\s+)*({name}(?:\s*(?:,\s*and\b|,|&|\band\b)?\s*(?:the\s+)?{name})*)"
-                  r"(?:\s+for\s+this\s+\w+)?\s*(?=$|,|\band\b)")
-        given = {found[int(i)] for match in re.finditer(clause, text, re.I) for i in re.findall("\0(\\d+)\0", match[1])}
-        # The rest of the sentence can only hold plain results, never a condition or a plan.
-        rest = re.sub("\0\\d+\0", " ", re.sub(clause, " ", text, flags=re.I))
-        words = set(re.findall(r"[\w']+", re.sub(PASS, " ", rest, flags=re.I).lower()))
-        return given if words <= FILLER.union({"and"}, *self.labels().values()) else set()
+    def waived(self, text):
+        """The checks waived by a direct statement: "I waive X", "we waive X" or "skip X". Nothing else waives.
+
+        Read word by word, so the time grows only with the length of the comment.
+        """
+        text, found = self.marked(text)
+        words = [w.lower() for w in re.findall("\0\\d+\0|[\\w']+|[^\\w ]", text)]
+        labels = set().union(*self.labels().values())
+        ends = (None, ",", "&", "and", "\n")
+        given, rest, at = set(), [], 0
+
+        def word(i):
+            return words[i] if i < len(words) else None
+
+        def check(i):
+            """One check with the words that describe it. Returns its ID and the position after it."""
+            owner = None
+            while word(i) and (word(i)[0] == "\0" or word(i) in labels or owner and word(i) in NOUNS):
+                if word(i)[0] == "\0":
+                    name = found[int(word(i).strip("\0"))]
+                    if owner not in (None, name):
+                        return None, i  # Two checks need a separator between them.
+                    owner = name
+                i += 1
+            if [word(i), word(i+1), word(i+2)] == ["for", "this", "revision"]:
+                i += 3
+            return (owner if word(i) in ends else None), i
+
+        while at < len(words):
+            i, listed = at, set()
+            if word(at - 1) in ends if at else True:
+                if word(i) in ("i", "we"):
+                    i += 2 if word(i+1) == "hereby" else 1
+                    verbs = ("waive", "waiver", "skip")
+                else:
+                    i += word(i) == "please"
+                    verbs = ("waive", "skip")
+                if word(i) in verbs:
+                    i += 1
+                    while word(i) in ("both", "all", "the", "my", "our", "testing", "on", "in"):
+                        i += 1
+                    owner, i = check(i)
+                    while owner:
+                        listed.add(owner)
+                        after = i
+                        i += 2 if [word(i), word(i+1)] == [",", "and"] else 1
+                        owner, i = check(i + (word(i) == "the")) if word(after) in (",", "&", "and") else (None, i)
+            if listed:
+                given, at = given | listed, after
+            else:
+                rest.append(words[at])
+                at += 1
+        # The rest can only hold plain results, never a condition or a plan.
+        plain = re.findall(r"[a-z'][\w']*", re.sub(PASS, " ", " ".join(w for w in rest if w[0] != "\0")))
+        return given if set(plain) <= FILLER | labels | {"and"} else set()
 
     def given(self, sentence, verdict):
         """The checks that this sentence gives this verdict."""
@@ -143,7 +186,8 @@ class AcceptanceChecks:
         Checks can share a verdict ("Editor and Android both passed"). A check never borrows the verdict
         of another one ("Browser passed, CLI untested").
         """
-        return any(check in self.given(sentence, verdict) for sentence in sentences(text))
+        # A line break does not end a statement about a waiver. The next line can limit it.
+        return any(check in self.given(sentence, verdict) for sentence in sentences(text, lines=verdict == PASS))
 
     def doubted(self, check, messages):
         """True when the comments suggest that this check ran on something else, such as an emulator."""

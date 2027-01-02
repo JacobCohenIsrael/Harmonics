@@ -2,7 +2,7 @@
 import json
 import re
 
-from acceptance_checks import APPROVE, PASS, RESULTS, WAIVE, approved
+from acceptance_checks import APPROVE, NOUNS, PASS, RESULTS, WAIVE, approved
 import worker_cli
 from board_connections import require
 
@@ -37,10 +37,10 @@ def waiver_evidence(quote, messages, checks):
         return True
     # Accept a first-person verb typo, never a bare noun or a quoted fragment.
     names = {word for row in checks.rows for w in row["words"] + row.get("also", []) for word in re.split("[ -]", w)}
-    return any(quote == text.strip() and re.fullmatch(
-        r"(?:I|we)\s+(?:hereby\s+)?waiver\s+(?:(?:both|all|the|and|for|" + "|".join(sorted(names, key=len, reverse=True)) +
-        r"|playtests?|tests?|testing|playtesting|checks?|on|&|,)[\s-]*)+[.!]?",
-        text.strip(), re.I) for text in messages)
+    allowed = names | NOUNS | {"both", "all", "the", "and", "for", "this", "revision", "on", ""}
+    found = [re.fullmatch(r"(?:I|we)\s+(?:hereby\s+)?waiver\s(.*)", text.strip(), re.I | re.S)
+             for text in messages if quote == text.strip()]
+    return any(m and set(re.split(r"[\s,&-]+", re.sub(r"[.!]$", "", m[1]).lower())) <= allowed for m in found)
 
 
 def decide(answer, messages, can_waive, checks):

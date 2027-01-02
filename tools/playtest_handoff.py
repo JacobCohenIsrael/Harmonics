@@ -1,27 +1,27 @@
-"""Evidence delivery and revision-scoped Trello feedback for the standalone station."""
+"""Evidence delivery and revision-scoped board feedback for the standalone station."""
 import base64
 from datetime import datetime
 import re
 import time
 
 import acceptance_checks
-from board_connections import codex_apps, require, TemporaryReadError
+from board_connections import require, TemporaryReadError
 import development as dev
 from development_accept import verified_head
 from development_shift import consume, grant_key
 from stage_flow import utc
-from trello_read import identity
+from ticket_board import field
 
 SIGN = "[Harmonics / Coordinator]"
-USER = re.compile("ari:cloud:trello::user/[a-f0-9]{24}")
 
 
 def message(job, number="PR_NUMBER", images="EVIDENCE_COMMIT", head="TESTED_HEAD"):
     repo = "https://github.com/" + job.pr.repo
     link = repo + "/blob/" + images + "/" + job.pr.dir
+    article = "An" if job.board.label[0] in "AEIOU" else "A"
     instructions = job.info.get("play", job.checks.play)
     review = ("\n\n**Merge review**\nAfter playtesting, use Review changes then Approve on the linked "
-              "GitHub PR to authorize merging this revision. A Trello comment only covers playtesting."
+              "GitHub PR to authorize merging this revision. " + article + " " + job.board.label + " comment only covers playtesting."
               if job.info.get("github_review") else "")
     links = "".join(f" · [{label}]({link}/{name})" for label, name in job.checks.links())
     accept = acceptance_checks.of(job.p)
@@ -55,22 +55,20 @@ def verify_draft(job, report, *, verified_release=None, require_draft=True):
 
 
 def post(job, text):
-    with codex_apps("trello.trelloWriteCard","add_comment") as send:
-        job.allowed()
-        send({"cardId":job.ari("card",job.p["card"]), "text":text})
+    job.board.comment(job.ticket,text,job.allowed)
 
 
-def find(card, note):
-    require(not card.get("commentsHasMore"), "Incomplete comment history. Inspect this handoff")
-    matches = [c for c in card["comments"] if (c.get("author") or {}).get("id")==note["author"]
+def find(ticket, note):
+    require(not ticket.get("more_comments"), "Incomplete comment history. Inspect this handoff")
+    matches = [c for c in ticket["comments"] if (c.get("author") or {}).get("id")==note["author"]
                and c["text"]==note["text"]]
     require(len(matches)<=1, "Ambiguous evidence comment")
     return matches[0] if matches else None
 
 
-def confirm(job, card):
+def confirm(job, ticket):
     note = job.s["delivery"]
-    c = find(card,note)
+    c = find(ticket,note)
     d = job.s["draft"]
     require(c and c["id"]==note.get("id") and c["date"]==note.get("date")
             and message(job,d["number"],d["images"],d["head"]) == note["text"],
@@ -81,30 +79,30 @@ def deliver(job, report):
     verify_draft(job,report)
     stage = job.publication_stage()
     text = message(job,report["number"],report["images"],report["head"])
-    actor = identity()
-    tester = job.info.get("tester_ari",actor)
-    require(USER.fullmatch(tester), "Missing trusted tester identity")
-    card = job.validate(stage)
+    actor = job.board.member()
+    tester = field(job.info,"tester",actor)
+    job.board.check_member(tester)
+    ticket = job.validate(stage)
     note = job.s.get("delivery")
     if not note:
         note = job.s["delivery"] = dict(author=actor,tester=tester,text=text,started=utc())
-        require(not find(card,note), "Unexpected pre-existing handoff")
+        require(not find(ticket,note), "Unexpected pre-existing handoff")
         job.j.save()
-        job.ui.event("Posting verified draft and evidence links to Trello")
+        job.ui.event("Posting verified draft and evidence links to " + job.board.label)
         # A lost reply can be reconciled by reading this exact comment. Never send twice.
         try:
             post(job,text)
         except TemporaryReadError:
             pass
-        card = job.validate(stage)
+        ticket = job.validate(stage)
     require((note["text"],note["author"],note["tester"]) == (text,actor,tester), "Delivery scope changed")
-    c = find(card,note)
-    require(c, "Evidence comment unconfirmed. Inspect Trello before resuming")
+    c = find(ticket,note)
+    require(c, "Evidence comment unconfirmed. Inspect the board before resuming")
     if "id" not in note:
         note.update(id=c["id"],date=c["date"])
         job.j.save()
-    confirm(job,card)
-    job.ui.event("Trello confirmed the playtest materials")
+    confirm(job,ticket)
+    job.ui.event(job.board.label + " confirmed the playtest materials")
     if not job.flow.complete:
         key = grant_key(job.name, job.p, job.s,"handoff",note)
         consume(job.j,"handoff",key,key)
@@ -117,25 +115,25 @@ def responses(job, entry):
     return eligible(job, entry, job.validate(job.route["gate"]))
 
 
-def eligible(job, entry, card):
-    confirm(job,card)
+def eligible(job, entry, ticket):
+    confirm(job,ticket)
     note = job.s["delivery"]
     since = max(datetime.fromisoformat(note["date"]),datetime.fromisoformat(entry["date"]))
-    return sorted([dict(id=c["id"],date=c["date"],text=c["text"]) for c in card["comments"]
+    return sorted([dict(id=c["id"],date=c["date"],text=c["text"]) for c in ticket["comments"]
                    if (c.get("author") or {}).get("id")==note["tester"] and c["id"]!=note["id"]
                    and datetime.fromisoformat(c["date"])>since and c["text"].strip()
                    and not c["text"].strip().startswith(SIGN)],key=lambda c:(c["date"],c["id"]))
 
 
 def collect(job, preview, unchanged):
-    """Trello is the tester surface. Only an operator can record acceptance results."""
-    ui, entry = job.ui, preview["entry"]
+    """The board is the tester surface. Only an operator can record acceptance results."""
+    ui, entry, label = job.ui, preview["entry"], job.board.label
     delay = 60
     while True:
         try:
             items = responses(job,entry)
         except TemporaryReadError:
-            ui.event("Trello feedback temporarily unavailable · retrying")
+            ui.event(label + " feedback temporarily unavailable · retrying")
             ui.stop.wait(min(delay,max(0,ui.deadline-time.time())))
             ui.check()
             delay = min(300, delay*2)
@@ -146,13 +144,13 @@ def collect(job, preview, unchanged):
         if items:
             job.s["feedback"] = dict(head=preview["head"],ids=[i["id"] for i in items],digest=key)
             job.j.save()
-            title, action, kind = "Review the tester’s Trello feedback", "Confirm playtest results", "play"
+            title, action, kind = "Review the tester’s " + label + " feedback", "Confirm playtest results", "play"
             detail = ("Only confirm a clear pass or explicit waiver for every check. If changes are requested, "
                       "leave this draft open. Latest feedback from the designated tester\n\n" +
                       "\n\n".join(i["text"] for i in items[-5:]))
         else:
-            title, action, kind = "Waiting for feedback on Trello", "", "feedback"
-            detail = "The draft and its evidence are linked on the card. The tester can reply there."
+            title, action, kind = "Waiting for feedback on " + label, "", "feedback"
+            detail = "The draft and its evidence are linked on the ticket. The tester can reply there."
         answer = ui.ask(title,action,detail,key,kind,refresh=delay)
         if answer is None:
             continue

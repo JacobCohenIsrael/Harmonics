@@ -1,4 +1,4 @@
-"""Publish a verified PR for review. Reconcile an already accepted card without replaying its move."""
+"""Publish a verified PR for review. Reconcile an already accepted ticket without replaying its move."""
 import argparse
 import json
 import re
@@ -10,13 +10,13 @@ import board_monitor
 import development as dev
 import playtest_handoff as delivery
 import project
-import trello_read as reader
 from board_connections import ReadError, require
+from board_job import private_file
 from development_accept import verified_head
 from development_shift import Development, granted
 from pilot_pr import Draft
 from stage_flow import utc
-from trello_drill import private_file
+from ticket_board import field
 
 
 def read_pr(job, verdict, release):
@@ -72,7 +72,7 @@ def ensure_ready(job, verdict, *, release=None):
             pass
         current = read_pr(job,verdict,release)
         require(current["node_id"] == pr["node_id"] and current["draft"] is False,
-                "GitHub did not confirm ready for review. Trello has not been moved")
+                "GitHub did not confirm ready for review. The ticket has not been moved")
     elif not receipt:
         receipt = job.s["review_ready"] = dict(scope=scope,head=verdict["head"],url=verdict["pr"],
                                              already_ready=True)
@@ -87,7 +87,7 @@ class FeedbackChanged(ReadError):
 
 
 class AcceptedHandoff(Development):
-    """Read a completed station receipt. No worker, acceptance, publication or Trello writes."""
+    """Read a completed station receipt. No worker, acceptance, publication or board writes."""
 
     def __init__(self,name,stop):
         self.info = private_file("stations",name)
@@ -100,11 +100,11 @@ class AcceptedHandoff(Development):
         v = self.verdict = s["verdict"]
         require(granted(s["consumed"]["accept"]["digest"], self.name, self.p, s, "accept", v)
                 and v["destination"] == info["destination"] == "Ready to Merge"
-                and v["list_id"] == info["list_id"] and v["base"] == info["base_branch"]
+                and field(v,"stage_id") == field(info,"stage_id") and v["base"] == info["base_branch"]
                 and v["human"] == info["human"] and v["head"] == s["draft"]["head"]
                 and v["pr"] == s["draft"]["url"] and v["evidence"] == s["reviewed"]["evidence"],
                 "Playtest acceptance no longer matches the station")
-        self.grant = dict(self.p,lists={**self.p["lists"],v["destination"]:v["list_id"]})
+        self.stages = {**self.stages,v["destination"]:field(v,"stage_id")}
         self.pr = Draft(self,info)
 
     def allowed(self):
@@ -112,13 +112,13 @@ class AcceptedHandoff(Development):
                 and private_file("stations",self.name) == self.info
                 and private_file("development",self.name) == self.p
                 and json.loads(self.j.path.read_text(encoding="utf-8")) == self.s
-                and reader.running_scope() == self.scope, "Station stopped or receipt changed")
+                and self.board.watched(), "Station stopped or receipt changed")
 
-    def check_card(self):
+    def check_ticket(self):
         v = self.verdict
-        card = self.validate(v["destination"])
-        require(card["shortUrl"] == self.info["card_url"], "Wrong accepted card")
-        items = delivery.eligible(self,v["entry"],card)
+        ticket = self.validate(v["destination"])
+        require(ticket["url"] == field(self.info,"ticket_url"), "Wrong accepted ticket")
+        items = delivery.eligible(self,v["entry"],ticket)
         if "feedback" in v:
             log = json.loads((self.folder/"playtest-monitor.json").read_text(encoding="utf-8"))
             note = self.s["delivery"]
@@ -139,7 +139,7 @@ class AcceptedHandoff(Development):
     def preview(self):
         from playtest_monitor import ensure_commit
         v, pr = self.verdict,self.pr
-        self.check_card()
+        self.check_ticket()
         release = pr.api("/branches/"+pr.target)["commit"]["sha"]
         # This is a review request for an already accepted commit. Never grant acceptance
         # on a new build or modify the original verdict when the target advances.
@@ -154,10 +154,10 @@ class AcceptedHandoff(Development):
             path.casefold() for path in protected), "Release overlaps reviewed files. Reverify first")
         delivery.verify_draft(self,self.s["draft"],verified_release=release,require_draft=False)
         live = read_pr(self,v,release)
-        self.check_card()
+        self.check_ticket()
         require(pr.api("/branches/"+pr.target)["commit"]["sha"] == release,"Release changed during inspection")
         scope = dict(action="ready-for-review",url=v["pr"],head=v["head"],target=v["base"],
-                     release=release,card=self.info["card_url"],accepted=self.s["accepted"])
+                     release=release,card=field(self.info,"ticket_url"),accepted=self.s["accepted"])
         return scope,dev.digest([scope,live["node_id"],v,self.s["binding"]]),live["draft"]
 
 
@@ -169,7 +169,7 @@ def main():
     mode.add_argument("--reconcile",metavar="DIGEST")
     args = parser.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+",args.name),"Invalid station")
-    directory = project.HOME/"trello-reader"
+    directory = project.board_lock()
     require(not (directory/"stop").exists(),"Station stop is set")
     with board_monitor.exclusive(directory) as stop:
         job = AcceptedHandoff(args.name,stop)

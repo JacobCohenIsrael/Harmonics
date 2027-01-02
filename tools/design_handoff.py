@@ -8,6 +8,7 @@ import development as dev
 import unity_evidence
 from board_connections import require
 from design_station import Study, SLOTS
+from ticket_board import field
 from unity_station import editor
 import worker_roles
 
@@ -17,15 +18,15 @@ def selected(policy):
     study = Study(spec["study"])
     folder = study.folder
     data = study.options()
+    board, ticket, _ = study.place()
     receipt = json.loads((folder/"selection.json").read_bytes())
     renders = json.loads((folder/"renders.json").read_bytes())
     slot = receipt["choice"]
     require(slot in SLOTS and receipt["permission"] == "preference-only" and
             receipt["binding"] == dev.digest([data, renders]) and
             renders["options"] == dev.digest(data) and study.images() == renders["images"] and
-            receipt["card"] == study.p["card"] and receipt["base"] == study.p["base"] == policy["base"] and
-            study.p["workspace"] == policy["workspace"] and study.p["board"] == policy["board"] and
-            study.p["card"].split("/")[-1] == policy["card"] and study.p["worktree"] == policy["worktree"] and
+            receipt["card"] == field(study.p,"ticket") and receipt["base"] == study.p["base"] == policy["base"] and
+            board.scope_of(study.p) == board.scope_of(policy) and ticket == field(policy,"ticket") and study.p["worktree"] == policy["worktree"] and
             study.p["title"] == policy["title"] and study.p["description"] == policy["description"] and
             not (folder/"revoked").exists(), "Selection does not belong to this task and revision")
     style = dict(data["options"][slot])

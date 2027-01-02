@@ -8,7 +8,9 @@ from unittest import TestCase, mock
 from board_connections import ReadError
 import project
 from stage_flow import Handoffs, Journal, route_names
-import trello_drill as drill
+import board_drill as drill
+import board_job
+import trello_board
 
 ROUTE = json.loads((project.ROOT / "examples/workflow.example.json").read_text())
 
@@ -28,13 +30,13 @@ class HandoffTest(TestCase):
 
     def test_matching_block_is_terminal_instead_of_a_poll_timeout(self):
         sample = self.flow.observe("test", "Selected")
-        with mock.patch("trello_drill.http.client.HTTPConnection") as connect:
+        with mock.patch("board_job.http.client.HTTPConnection") as connect:
             response = connect.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = json.dumps({"counts": {"running": 0},
                                                      "board": {"flow": dict(sample, status="blocked")}})
             with self.assertRaisesRegex(ReadError, "Coordinator blocked"):
-                drill.decision_for(sample, self.home/"stop")
+                board_job.decision_for(sample, self.home/"stop")
             connect.assert_called_once()
 
     def test_restart_after_lost_response_never_resends_and_holds_for_a_person(self):
@@ -78,9 +80,9 @@ class AdapterTest(TestCase):
         self.enterContext(mock.patch.object(project, "HOME", self.home))
         self.enterContext(mock.patch("builtins.print"))
         self.scope = ("a" * 24, "b" * 24)
-        self.enterContext(mock.patch.object(drill.reader, "running_scope", return_value=self.scope))
-        self.deliver = self.enterContext(mock.patch.object(drill.reader, "deliver"))
-        self.apps = self.enterContext(mock.patch.object(drill, "codex_apps"))
+        self.enterContext(mock.patch.object(trello_board.reader, "running_scope", return_value=self.scope))
+        self.deliver = self.enterContext(mock.patch.object(trello_board.reader, "deliver"))
+        self.apps = self.enterContext(mock.patch.object(trello_board, "codex_apps"))
         self.decide = self.enterContext(mock.patch.object(drill, "decision_for"))
         self.decide.side_effect = lambda sample, stop: dict(sample, status="move", actor="Coordinator",
                                                            current="Selected", target="Draft")
@@ -89,17 +91,18 @@ class AdapterTest(TestCase):
                       "title": "[DRILL] Sample", "description": "Fixture",
                       "lists": [{"stage": stage, "id": key*24} for stage, key in zip(route_names(ROUTE), "def01")],
                       "expires": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
-        self.snapshot = {"cards": [{"name": self.grant["title"], "id": "c"*24,
-                                    "shortLink": "Test1234", "idList": "e"*24}],
-                         "lists": [{"name": col["stage"], "id": col["id"]} for col in self.grant["lists"]]}
+        self.snapshot = {"id": "a"*24, "name": "Board",
+                         "tickets": [{"title": self.grant["title"], "id": "c"*24,
+                                      "identifier": "Test1234", "stage": "e"*24}],
+                         "stages": [{"name": col["stage"], "id": col["id"]} for col in self.grant["lists"]]}
         for folder, data in [("grants", self.grant), ("workflows", ROUTE),
                              ("projects", {"provider": "trello", "connection": "mcp",
                                            "scope": {"board_id": self.scope[0], "workspace_id": self.scope[1]}})]:
             (self.home / folder).mkdir()
             (self.home / folder / "sample.json").write_text(json.dumps(data))
-        self.runner = drill.TrelloDrill("sample", self.stop)
-        self.card = {"id": self.runner.ari("card", "c"*24), "boardId": self.runner.ari("board", "a"*24),
-                     "listId": self.runner.ari("list", "e"*24), "closed": False, "name": self.grant["title"],
+        self.runner = drill.Drill("sample", self.stop)
+        self.card = {"id": self.runner.board.ari("card", "c"*24), "boardId": self.runner.board.ari("board", "a"*24),
+                     "listId": self.runner.board.ari("list", "e"*24), "closed": False, "name": self.grant["title"],
                      "description": "Fixture"}
         self.channel = self.apps.return_value.__enter__.return_value
         self.channel.return_value = self.card
@@ -109,7 +112,7 @@ class AdapterTest(TestCase):
         self.assertEqual(self.apps.call_args_list, [mock.call("trello.trelloReadCard", "get"),
                                                     mock.call("trello.trelloWriteCard", "move")])
         self.assertEqual(self.channel.call_args, mock.call({"cardId": self.card["id"],
-                                                           "listId": self.runner.ari("list", "f"*24)}))
+                                                           "listId": self.runner.board.ari("list", "f"*24)}))
 
     def test_edited_description_stops(self):
         self.card["description"] = "different"
@@ -124,7 +127,7 @@ class AdapterTest(TestCase):
         self.decide.assert_not_called()
 
     def test_missing_ticket_or_renamed_column_never_triggers(self):
-        self.snapshot["lists"][2]["name"] = "Something else"
+        self.snapshot["stages"][2]["name"] = "Something else"
         self.runner.publish(self.snapshot)
         self.assertTrue(self.runner.flow.state["halted"])
         self.apps.assert_not_called()

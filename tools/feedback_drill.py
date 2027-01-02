@@ -3,20 +3,19 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
-import re
 import sys
 
 import board_monitor
 import clock_feedback
 import clock_workers
 import project
-import trello_read as reader
-from board_connections import ReadError, TemporaryReadError, codex_apps, require
+from board_connections import ReadError, TemporaryReadError, require
+from board_drill import Drill
+from board_job import decision_for, private_file
 from stage_flow import Handoffs, Journal, utc
-from trello_drill import TrelloDrill, decision_for, private_file
+from ticket_board import OPERATIONS, field
 
 SIGN = "[Harmonics / Coordinator]"
-OWNER = re.compile("ari:cloud:trello::user/[a-f0-9]{24}")
 
 
 def instant(value):
@@ -26,7 +25,7 @@ def instant(value):
 
 
 def comments(card, author, since):
-    require(not card.get("commentsHasMore", False), "Too many comments to verify this drill safely")
+    require(not card["more_comments"], "Too many comments to verify this drill safely")
     return sorted((c for c in card["comments"] if (c.get("author") or {}).get("id") == author
                    and not c["text"].strip().startswith(SIGN) and instant(c["date"]) > instant(since)),
                   key=lambda c: (instant(c["date"]), c["id"]))
@@ -51,25 +50,28 @@ def initial_state(baseline, start):
                 history=[], display=clock_workers.defaults(), since=start, seen=[], actions=[], outbox=None)
 
 
-class FeedbackDrill(TrelloDrill):
+class FeedbackDrill(Drill):
     def __init__(self, name, stop):
         super().__init__(name, stop, True)
         self.permission = p = private_file("grants", name + "-feedback")
-        require(set(p) == {"exercise", "card", "baseline", "author", "since", "expires", "issued",
-                           "destination", "list_id"} and p["exercise"] == "clock-feedback-v1" and
-                p["card"] == self.grant["card"] and p["baseline"] == self.flow.state["binding"] and
-                OWNER.fullmatch(p["author"]) and re.fullmatch("[a-f0-9]{24}", p["list_id"]) and
-                p["destination"] not in self.grant["lists"] and p["list_id"] not in self.grant["lists"].values(),
+        self.board.needs(*OPERATIONS)
+        fields = {"exercise", "baseline", "author", "since", "expires", "issued", "destination"}
+        require(set(p) in (fields | {"ticket", "stage_id"}, fields | {"card", "list_id"}) and
+                p["exercise"] == "clock-feedback-v1" and
+                field(p, "ticket") == self.ticket and p["baseline"] == self.flow.state["binding"] and
+                p["destination"] not in self.stages and field(p, "stage_id") not in self.stages.values(),
                 "Invalid feedback permission")
+        self.board.check_member(p["author"])
+        self.board.check_id(field(p, "stage_id"))
         self.expires = instant(p["expires"])
         require(0 < (self.expires - instant(p["issued"])).total_seconds() <= 3600 and
                 (p["since"] == "entry" or
                  instant(self.flow.events[-1]["requested"]) <= instant(p["since"]) <= instant(p["issued"])),
                 "Invalid feedback window")
-        self.poster = reader.identity()
+        self.poster = self.board.member()
         self.destination = p["destination"]
         self.gate = self.route["gate"]
-        self.j = Journal(project.HOME / "runs" / (p["card"] + "-feedback.json"), p)
+        self.j = Journal(project.HOME / "runs" / (self.ticket + "-feedback.json"), p)
         self.s = self.j.state
         if "revision" not in self.s:
             self.s.update(initial_state(self.flow.state, p["since"]))
@@ -83,8 +85,8 @@ class FeedbackDrill(TrelloDrill):
         require(private_file("grants", self.name + "-feedback") == self.permission and
                 instant(self.permission["issued"]) <= datetime.now(timezone.utc), "Feedback grant changed")
 
-    def list_id(self, target):
-        return self.permission["list_id"] if target == self.destination else super().list_id(target)
+    def stage_id(self, name):
+        return field(self.permission, "stage_id") if name == self.destination else super().stage_id(name)
 
     def timeout(self):
         self.allowed()
@@ -105,9 +107,7 @@ class FeedbackDrill(TrelloDrill):
         return card, comments(card, self.permission["author"], self.s["since"])
 
     def post(self, message):
-        with codex_apps("trello.trelloWriteCard", "add_comment") as send:
-            self.allowed()
-            send({"cardId": self.ari("card", self.grant["card"]), "text": message})
+        self.board.comment(self.ticket, message, self.allowed)
 
     def queue(self, text):
         number = len(self.s["actions"])
@@ -260,22 +260,21 @@ class FeedbackDrill(TrelloDrill):
         s = self.s
         sample["feedback"] = dict(revision=s["revision"], state=s["phase"], destination=self.destination,
                                   preview=preview(s["display"]) if self.flow.complete else [])
-        reader.deliver("mcp", *self.scope, False, dict(snapshot, simulation=sample))
+        self.board.deliver(snapshot, sample)
 
     def publish(self, snapshot):
-        columns = {item["id"]: item["name"] for item in snapshot["lists"]}
-        item = next((c for c in snapshot["cards"] if c["id"] == self.grant["card"]), None)
-        ticket = item["shortLink"] if item else "missing"
-        current = columns.get(item["idList"]) if item else None
+        names = {s["id"]: s["name"] for s in snapshot["stages"]}
+        item = self.find(snapshot)
+        ticket = item["identifier"] if item else "missing"
+        current = names.get(item["stage"]) if item else None
         sample = self.flow.observe(ticket, current)
         try:
             if self.s["halted"]:
                 self.show(snapshot, sample)
                 return
-            mapping = {**self.grant["lists"], self.destination: self.permission["list_id"]}
-            require(item and item["name"] == self.grant["title"] and all(
-                columns.get(key) == label and list(columns.values()).count(label) == 1
-                for label, key in mapping.items()), "Card or stage changed")
+            mapping = {**self.stages, self.destination: field(self.permission, "stage_id")}
+            require(item and item["title"] == self.grant["title"] and self.mapped(snapshot, mapping),
+                    "Ticket or stage changed")
             if self.s["phase"] != "accepted":
                 self.allowed()
             if self.flow.complete:
@@ -316,9 +315,9 @@ def main():
     parser.add_argument("project")
     parser.add_argument("--live", action="store_true", required=True)
     args = parser.parse_args()
-    with board_monitor.exclusive(project.HOME / "trello-reader") as stop:
+    with board_monitor.exclusive(project.board_lock()) as stop:
         drill = FeedbackDrill(args.project, stop)
-        board_monitor.watch("mcp", drill.fetch, drill.publish, stop)
+        board_monitor.watch(drill.board.connection, drill.fetch, drill.publish, stop)
 
 
 if __name__ == "__main__":

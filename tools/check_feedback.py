@@ -8,6 +8,7 @@ import clock_workers as clock
 from check_workflow import docker, decide
 from feedback_drill import FeedbackDrill, Handoffs, Journal, initial_state, utc
 from test_clock_workers import claude, codex
+from trello_board import TrelloBoard
 
 AUTHOR = "test-person"
 
@@ -18,10 +19,11 @@ class Exercise(FeedbackDrill):
         self.gate = route["gate"]
         self.destination = "Accepted"
         self.grant = dict(grant, lists={c["stage"]: c["id"] for c in grant["lists"]})
+        self.board = TrelloBoard(dict(board_id=grant["board"], workspace_id=grant["workspace"]), "mcp")
+        self.ticket, self.stages = self.board.bind(self.grant)
         self.permission = {"list_id": "2"*24, "author": AUTHOR, "since": "entry"}
         self.poster = AUTHOR
         self.entry = {"date": "2025-01-01T00:00:00Z", "id": "first"}
-        self.scope = grant["board"], grant["workspace"]
         self.stop = directory / "stop"
         self.j = Journal(directory / "journal.json", self.permission)
         self.s = self.j.state
@@ -47,7 +49,7 @@ class Exercise(FeedbackDrill):
 
     def validate(self, source):
         assert self.current == source
-        return {"comments": list(reversed(self.log))}
+        return {"comments": list(reversed(self.log)), "more_comments": False}
 
     def allowed(self):
         pass
@@ -68,9 +70,8 @@ class Exercise(FeedbackDrill):
             self.entry = {"date": f"2025-02-01T00:00:{len(self.log):02}.500Z", "id": "revised"}
 
     def poll(self):
-        card = dict(idBoard=self.scope[0], id=self.grant["card"], name=self.grant["title"], closed=False,
-                    shortLink="Test0001", idList=self.list_id(self.current))
-        self.publish(dict(name="Demo", id=self.scope[0], lists=self.columns, cards=[card], captured_at=utc()))
+        ticket = dict(id=self.ticket, identifier="Test0001", title=self.grant["title"], stage=self.stage_id(self.current))
+        self.publish(dict(name="Demo", id=self.grant["board"], stages=self.columns, tickets=[ticket], captured_at=utc()))
         assert not self.s["halted"], self.s["phase"]
 
 
@@ -88,7 +89,7 @@ def rehearse(actors):
         run = fixture(Path(temp), actors)
         container = docker("run", "--rm", "-d", "--network", "none", "--read-only", "--cap-drop", "ALL",
                            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
-                           "-e", "HARMONICS_TRELLO_BOARD_ID=" + run.scope[0],
+                           "-e", "HARMONICS_TRELLO_BOARD_ID=" + run.grant["board"],
                            "harmonics:local", "/app/WORKFLOW.trello.md")
         display = dict(clock.defaults(), format="M:SS", zero="End!")
         display["colors"][-1] = "#FF0000"
@@ -115,7 +116,7 @@ def rehearse(actors):
             print(run.current, plan["status"], flush=True)
             assert plan["status"] != "blocked"
         try:
-            with (patch("feedback_drill.reader.deliver", side_effect=deliver),
+            with (patch("trello_board.reader.deliver", side_effect=deliver),
                   patch("feedback_drill.decision_for", side_effect=lambda *_: plans[-1]),
                   patch("feedback_drill.clock_feedback.interpret", side_effect=interpretations) as classify,
                   patch.object(clock, "invoke", side_effect=invoke) as jobs):

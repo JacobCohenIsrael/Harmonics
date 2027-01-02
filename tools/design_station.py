@@ -7,15 +7,16 @@ import threading
 import time
 import webbrowser
 
-from board_connections import ReadError, codex_apps, require
+from board_connections import ReadError, require
+from board_job import private_file
 import development as dev
 import unity_evidence
 import project
 from stage_flow import utc
 from station_web import Panel, Dashboard
 from unity_host import UnityHost
-from trello_drill import private_file
-import trello_read as reader
+from ticket_board import field
+import trello_board
 import worker_roles
 
 SLOTS = ("A","B","C")
@@ -62,17 +63,27 @@ class Study:
                            messages=self.p["messages"], labels=self.p["labels"], profile=self.p["profile"],
                            revision=self.p["base"][:9], summary=self.p["summary"]))
 
+    def place(self):
+        """The board, ticket and stage of this study. Studies saved without a project belong to Trello."""
+        p=self.p
+        if "project" not in p:
+            return trello_board.earlier_study(p)
+        board=project.load_project(p["project"])
+        ticket,stages=board.bind(dict(p,stages={"stage":p["stage_id"]}))
+        return board,ticket,stages["stage"]
+
     def check(self,board=True):
         p=self.p
         require(private_file("designs",self.name)==p and source(p)==p["files"], "Scope changed")
         require(not (self.folder/"revoked").exists(), "Study revoked")
         if board:
-            require(reader.running_scope()==(p["board"],p["workspace"]), "Different project")
-            with codex_apps("trello.trelloReadCard","get") as get:
-                c=get({"cardIdOrUrl":p["card"]})
-            require(c["id"]==p["card"] and c["name"]==p["title"] and c["listId"]==p["list"] and
-                    c["boardId"]==p["board_ari"] and c["description"]==p["description"] and
-                    c["closed"] is False and c["complete"] is False and c["shortUrl"]==p["url"],
+            source,ticket,stage=self.place()
+            source.needs("ticket")
+            require(source.watched(), "Different project")
+            c=source.ticket(ticket)
+            require(c["id"]==ticket and c["title"]==p["title"] and c["stage"]==stage and
+                    c["description"]==p["description"] and
+                    c["closed"] is False and c["complete"] is False and c["url"]==p["url"],
                     "Task changed. Reconcile before continuing.")
 
     def propose(self,key):
@@ -167,7 +178,7 @@ class Study:
             style=dict(data["options"][chosen])
             style["size"]=max(m["pointSize"] for m in rendered["checks"] if m["key"].startswith(chosen))
         with dest.open("x",encoding="utf8") as f:
-            json.dump(dict(binding=binding,card=self.p["card"],base=self.p["base"],choice=chosen,
+            json.dump(dict(binding=binding,card=field(self.p,"ticket"),base=self.p["base"],choice=chosen,
                            style=style,time=utc(),permission="preference-only"),f,indent=2)
         self.ui.update(choice=chosen,mode="complete")
 

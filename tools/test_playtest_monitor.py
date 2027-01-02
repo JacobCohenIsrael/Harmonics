@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import acceptance_checks
 import board_connections as conn
+from trello_board import TrelloBoard
 import playtest_feedback as language
 import playtest_monitor as monitor
 import playtest_handoff as pt
@@ -323,7 +324,9 @@ class MonitorTests(TestCase):
         m.release = "b"*40
         m.receipt.update(number=11,url="https://example.invalid/pr")
         m.names = ["Test"]
-        m.p.update(lists={"Test":"1"*24})
+        m.p.update(card="c"*24)
+        m.stages = {"Test":"1"*24}
+        m.board = TrelloBoard(dict(board_id="a"*24,workspace_id="b"*24),"mcp")
         m.s = dict(binding="job",halted=False,patch="patch",reviewed={"evidence":"pair"})
         m.j = mock.Mock(state=m.s)
         m.validate = mock.Mock()
@@ -333,7 +336,7 @@ class MonitorTests(TestCase):
         self.items.append(dict(id="two",text="Editor passed, waive Android"))
         self.parse.return_value = (response(editor="passed",device="waived"),{})
         self.ready = self.enterContext(mock.patch("review_ready.ensure_ready"))
-        return self.enterContext(mock.patch("trello_drill.TrelloDrill.move"))
+        return self.enterContext(mock.patch("board_job.BoardJob.move"))
 
     def test_real_acceptance_path_through_mock_move(self):
         move = self.prepare_acceptance()

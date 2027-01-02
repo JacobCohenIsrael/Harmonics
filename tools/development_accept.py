@@ -1,6 +1,6 @@
 """Verify an open PR against the tested revision and accept one local human verdict.
 
-Confirm GitHub review readiness before the pre-merge card move. No merges or branch writes.
+Confirm GitHub review readiness before the pre-merge ticket move. No merges or branch writes.
 """
 import argparse
 import json
@@ -12,12 +12,12 @@ from pathlib import Path
 import board_monitor
 import development as dev
 import project
-import trello_read as reader
 import acceptance_checks
 from board_connections import ReadError, require
+from board_job import BoardJob, decision_for
 from development_shift import Development, consume, grant_key
 from stage_flow import utc
-from trello_drill import TrelloDrill, decision_for
+from ticket_board import field, stage_key
 
 
 def verified_head(policy, state, pr, target, *, verified_release=None):
@@ -83,30 +83,29 @@ class Acceptance(Development):
                 "Unexpected repository or pull request")
         head = verified_head(self.checkout.p, self.s, pr, args.base)
         return dict(pr_action="ready-for-review", pr=pr["html_url"], head=head, base=args.base, patch=self.s["patch"], entry=entry,
-                    destination=args.destination, list_id=args.list_id, human=args.human,
+                    destination=args.destination, human=args.human, **{stage_key(self.p): args.stage_id},
                     evidence=self.s["reviewed"]["evidence"], **self.accepts.pack(args.checks))
 
     def show_gate(self, verdict, phase):
         dest = verdict["destination"]
         snap = self.fetch()
-        mapping = {**self.p["lists"], dest: verdict["list_id"]}
-        columns = {i["id"]: i["name"] for i in snap["lists"]}
-        require(all(columns.get(i) == label and list(columns.values()).count(label) == 1
-                    for label, i in mapping.items()), "Changed board route")
-        item = next(c for c in snap["cards"] if c["id"] == self.p["card"])
+        mapping = {**self.stages, dest: field(verdict, "stage_id")}
+        require(self.mapped(snap, mapping), "Changed board route")
+        item = self.find(snap)
         require(phase in ("waiting", "clarify", "revise", "approve", "accepted"), "Invalid playtest phase")
         stage = dest if phase == "accepted" else self.route["gate"]
-        require(item["name"] == self.p["title"] and item["idList"] == mapping[stage], "Unexpected board state")
-        sample = self.flow.observe(item["shortLink"], stage)
+        require(item and item["title"] == self.p["title"] and item["stage"] == mapping[stage], "Unexpected board state")
+        sample = self.flow.observe(item["identifier"], stage)
         sample["feedback"] = dict(revision=1, state=phase, destination=dest, preview=[])
-        reader.deliver("mcp", *self.scope, False, dict(snap, simulation=sample))
+        self.board.deliver(snap, sample)
         return sample, decision_for(sample, self.stop)
 
     def accept(self, args):
         require(args.destination.casefold() not in {"done", *(x.casefold() for x in self.names)} and
-                args.list_id not in self.p["lists"].values() and re.fullmatch("[0-9a-f]{24}", args.list_id) and
+                args.stage_id not in self.stages.values() and
                 re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repo) and args.number > 0 and
                 0 < len(args.human.strip()) <= 100, "Invalid PR or destination")
+        self.board.check_id(args.stage_id)
         self.accepts.complete(self.accepts.pack(args.checks))
         verified = self.inspect(args)
         key = grant_key(self.name, self.p, self.s, "accept", verified)
@@ -122,8 +121,8 @@ class Acceptance(Development):
         require(self.inspect(args) == verified, "Feedback or revision changed after GitHub handoff")
         self.s["verdict"] = verified
         consume(self.j, "accept", key, args.approve)
-        self.grant = dict(self.p, lists={**self.p["lists"], args.destination: args.list_id})
-        TrelloDrill.move(self, args.destination)
+        self.stages = {**self.stages, args.destination: args.stage_id}
+        BoardJob.move(self, args.destination)
         self.validate(args.destination)
         self.s.update(running=None, accepted=utc())
         self.j.save()
@@ -134,17 +133,18 @@ class Acceptance(Development):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("name")
-    for field in ("repo", "base", "destination", "list-id", "human"):
-        p.add_argument("--" + field, required=True)
+    for name in ("repo", "base", "destination", "human"):
+        p.add_argument("--" + name, required=True)
+    p.add_argument("--stage-id", "--list-id", required=True, help="Provider ID of the destination stage")
     p.add_argument("--number", type=int, required=True)
     p.add_argument("--check", action="append", default=[], metavar="ID=RESULT",
                    help="passed or waived, once for every acceptance check in the job")
-    for field in ("editor", "device"):
-        p.add_argument("--" + field, choices=acceptance_checks.RESULTS, help="Same as --check " + field + "=RESULT")
+    for name in ("editor", "device"):
+        p.add_argument("--" + name, choices=acceptance_checks.RESULTS, help="Same as --check " + name + "=RESULT")
     p.add_argument("--approve", help="Digest from local preview after explicit human approval")
     args = p.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+", args.name), "Invalid job")
-    with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
+    with board_monitor.exclusive(project.board_lock()) as stop:
         job = Acceptance(args.name, stop)
         args.checks = acceptance_checks.parse(
             args.check + [f"{k}={getattr(args, k)}" for k in ("editor", "device") if getattr(args, k)], job.accepts)

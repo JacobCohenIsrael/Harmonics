@@ -17,6 +17,8 @@ import development_shift as host
 import project
 import project_checks
 from standalone import operate, scope
+import board_fixture
+from trello_board import TrelloBoard
 from station_web import Dashboard, Panel
 from test_development import checkout, EDIT, image
 from unity_checks import compilation_status
@@ -180,7 +182,11 @@ class StationTests(TestCase):
     def test_python_job_keeps_its_review_after_unrelated_docs(self):
         self.exercise(False, python=True, upstream="other.md")
 
-    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False, reverse=False, python=False):
+    def test_python_job_runs_on_a_second_board_provider(self):
+        self.exercise(False, python=True, synthetic=True)
+
+    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False, reverse=False, python=False,
+                 synthetic=False):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         p = checkout(home)
         root = Path(p["worktree"])
@@ -227,6 +233,12 @@ class StationTests(TestCase):
                 return [module[function](*args) for args in inputs]
             self.enterContext(mock.patch("project_checks.run_cases",side_effect=run_cases))
             self.enterContext(mock.patch("unity_host.UnityHost.__init__",side_effect=AssertionError("No Editor")))
+        if synthetic:
+            # The same station on a provider with other IDs, links and transition-style moves.
+            for key in ("workspace","board","card","lists"):
+                del p[key]
+            p.update(scope=dict(site="tickets.example.org",plan="PLAN"),ticket="PLAN-7",
+                     stages={k:board_fixture.status(k) for k in names[:5]})
         if design:
             asset = "Assets/View.prefab"
             other = "Assets/Font.asset"
@@ -255,6 +267,9 @@ class StationTests(TestCase):
                     pid=7,station="Local",title="Sample",summary="Test",hashes=dev.hashes(dev.Checkout(p).baseline()))
         if python:
             del info["filter"], info["pid"]
+        if synthetic:
+            del info["list_id"], info["card_url"]
+            info.update(stage_id=board_fixture.status(names[5]),ticket_url=board_fixture.LINK)
         folder = home/"evidence"/"fixture"
         folder.mkdir(parents=True)
         if design:
@@ -266,15 +281,18 @@ class StationTests(TestCase):
         (home/"stations").mkdir()
         (home/"stations"/"fixture.json").write_text(json.dumps(info))
         self.enterContext(mock.patch("project.HOME",home))
-        settings=dict(HARMONICS_TRELLO_BOARD_ID=p["board"],HARMONICS_TRELLO_WORKSPACE_ID=p["workspace"],
-                      HARMONICS_TRELLO_CONNECTION="mcp")
-        self.enterContext(mock.patch("project.load_project",return_value=[settings]))
-        self.enterContext(mock.patch("trello_read.running_scope",return_value=(p["board"],p["workspace"])))
+        if synthetic:
+            service=board_fixture.Service()
+            board=board_fixture.TransitionBoard(service)
+        else:
+            board=TrelloBoard(dict(board_id=p["board"],workspace_id=p["workspace"]),"mcp")
+            self.enterContext(mock.patch("trello_read.running_scope",return_value=(p["board"],p["workspace"])))
+        self.enterContext(mock.patch("project.load_project",return_value=board))
         self.enterContext(mock.patch("trello_read.deliver"))
         current=[1]
         def snapshot(self):
-            return dict(lists=[dict(id=str(i)*24,name=k) for i,k in enumerate(names)],
-                        cards=[dict(id=p["card"],name="Title",idList=str(current[0])*24,shortLink="ABcd1234")])
+            return dict(id=p["board"],name="Board",stages=[dict(id=str(i)*24,name=k) for i,k in enumerate(names)],
+                        tickets=[dict(id=p["card"],title="Title",stage=str(current[0])*24,identifier="ABcd1234")])
         def plan(sample, stop):
             n=current[0]
             work=len(sample["reports"]) < n-1
@@ -284,7 +302,8 @@ class StationTests(TestCase):
             reports=[{k:v for k,v in x.items() if k!="result"} for x in sample["reports"]]
             return dict(sample,status=status,current=names[n],target=names[n+1] if status in ("move","approve") else None,
                         actor=["","Coordinator",*(x["worker"] for x in sample["steps"]),"Human",""][n],reports=reports)
-        self.enterContext(mock.patch.object(host.Development,"fetch",snapshot))
+        if not synthetic:
+            self.enterContext(mock.patch.object(host.Development,"fetch",snapshot))
         for module in ("development_shift","development_accept"):
             self.enterContext(mock.patch(module+".decision_for",side_effect=plan))
         notes=[]
@@ -304,14 +323,26 @@ class StationTests(TestCase):
                 assert not any(word in text for word in ("Editor","Android","Unity",".png"))
                 assert "Desktop browser and Command line" in text
             notes.append(dict(id="posted",date="2026-01-01T09:59:59Z",author={"id":actor},text=text))
-        self.enterContext(mock.patch("playtest_handoff.identity",return_value=actor))
-        self.enterContext(mock.patch("playtest_handoff.post",side_effect=post))
-        self.enterContext(mock.patch.object(host.TrelloDrill,"move",move))
-        self.enterContext(mock.patch.object(host.TrelloDrill,"gate_entry",return_value={"id":"entry","date":"2026-01-01T10:00:00Z"}))
+        def arrived(stage):
+            current[0]=names.index(stage)
+            if stage==names[4]:
+                assert pr["draft"] and len(service.comments)==1
+                service.say(board_fixture.MEMBER,verdict)
+            if stage==names[5]:
+                assert pr["draft"] is False
         def read(self,source):
             assert source==names[current[0]]
-            return {"shortUrl":info["card_url"],"complete":False,"comments":list(notes)}
-        self.enterContext(mock.patch.object(host.TrelloDrill,"validate",read))
+            return {"url":info["card_url"],"complete":False,"comments":list(notes),"more_comments":False}
+        if synthetic:
+            # Nothing of the board is replaced. Every read, comment, move and history check is the real one.
+            service.after=arrived
+            notes=service.comments
+        else:
+            self.enterContext(mock.patch.object(TrelloBoard,"member",return_value=actor))
+            self.enterContext(mock.patch("playtest_handoff.post",side_effect=post))
+            self.enterContext(mock.patch.object(host.BoardJob,"move",move))
+            self.enterContext(mock.patch.object(host.BoardJob,"gate_entry",return_value={"id":"entry","date":"2026-01-01T10:00:00Z"}))
+            self.enterContext(mock.patch.object(host.BoardJob,"validate",read))
         calls=[]
         def session(provider, *args):
             calls.append(provider)
@@ -433,7 +464,7 @@ class StationTests(TestCase):
                     self.assertEqual(current[0],3)
                     self.assertFalse(notes)
                     self.assertFalse(s["can_playtest"])
-                    self.assertIn("Trello comment preview",s["draft_body"])
+                    self.assertIn(board.label+" comment preview",s["draft_body"])
                 if gate["kind"]=="draft" and upstream:
                     drafts.append(gate["binding"])
                     if len(drafts)==1:
@@ -537,9 +568,33 @@ class StationTests(TestCase):
             shown=json.dumps({k:v for k,v in ui.data.items() if k not in ("worktree",)})
             for word in ("Unity","Editor","Android",".png"):
                 self.assertNotIn(word,pr["body"]+shown)
+            if synthetic:
+                self.assertNotIn("trello",(json.dumps([state,pr,service.comments])+shown).casefold())
+                self.assertEqual([v for k,v in service.sent if k=="transition"],
+                                 ["go-develop","go-review","go-test","go-ready-to-merge"])
+                self.assertEqual([k for k,_ in service.sent].count("comment"),1)
+                self.assertEqual(state["verdict"]["entry"]["id"],"change-2")
+                self.assertEqual(state["verdict"]["stage_id"],board_fixture.status(names[5]))
+                self.merge_on(board,service,info,pr)
             return
         self.assertEqual(http(srv,"/after")[0],200)
         self.assertTrue((folder/"activity.json").is_file())
+
+    def merge_on(self, board, service, info, pr):
+        """Finish on the same provider: a person merges, then the ticket takes its last transition once."""
+        import merge_monitor
+        merge = "a"*40
+        pr.update(merged=True,state="closed",merged_at="2026-01-01T12:00:00Z",merge_commit_sha=merge)
+        def api(draft,route="",body=None):
+            return dict(name="target",commit=dict(sha=merge)) if route=="/branches/target" else pr
+        service.after = lambda stage: self.assertEqual(stage,"Done")
+        service.lose.add("transition")
+        with mock.patch("pilot_pr.Draft.api",api):
+            job = merge_monitor.MergeMonitor("fixture",project.HOME/"trello-reader"/"merge-stop",board_fixture.status("Done"))
+            job.tick()
+            job.tick()
+        self.assertTrue(job.record["completed"])
+        self.assertEqual([v for _,v in service.sent].count("go-done"),1)
 
 
 class SimpleResponse:

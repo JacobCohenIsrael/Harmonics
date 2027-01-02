@@ -12,14 +12,14 @@ import board_monitor
 import development as dev
 import playtest_feedback as feedback
 import playtest_handoff as delivery
-import trello_read as reader
 import worker_roles
 from board_connections import ReadError, TemporaryReadError, require
+from board_job import private_file
 from development_accept import Acceptance
 from development_shift import grant_key
 from pilot_pr import Draft
 from stage_flow import Journal, utc
-from trello_drill import private_file
+from ticket_board import field, stage_key
 
 
 def ensure_commit(pr, sha):
@@ -128,9 +128,10 @@ class Monitor(Acceptance):
                 "Expected a reviewed, published, unaccepted handoff without interrupted operations")
         self.pr = Draft(self,info)
         self.note = note = s["delivery"]
-        require(note["tester"] == info.get("tester_ari",note["author"]) and
-                delivery.USER.fullmatch(note["tester"]) and (not waiver or note["tester"] == note["author"]),
+        require(note["tester"] == field(info,"tester",note["author"]) and
+                (not waiver or note["tester"] == note["author"]),
                 "Unexpected tester or unavailable waiver authority")
+        self.board.check_member(note["tester"])
         self.waiver = waiver
         acceptance_checks.of(self.p)
         worker_roles.feedback_reader(self.p)
@@ -180,25 +181,25 @@ class Monitor(Acceptance):
                 and private_file("stations", self.name) == self.info
                 and private_file("development", self.name) == self.p
                 and json.loads(self.j.path.read_text(encoding="utf-8")) == self.s
-                and reader.running_scope() == self.scope,
+                and self.board.watched(),
                 "Playtest monitor stopped or private job changed")
 
     def release_head(self):
         return self.pr.api("/branches/"+self.pr.target)["commit"]["sha"]
 
     def validate(self, source):
-        card = super().validate(source)
-        require(card["shortUrl"] == self.info["card_url"], "Unexpected card address")
-        return card
+        ticket = super().validate(source)
+        require(ticket["url"] == field(self.info,"ticket_url"), "Unexpected ticket address")
+        return ticket
 
     def read(self):
-        card = self.validate(self.route["gate"])
-        return card, delivery.eligible(self,self.entry,card)
+        ticket = self.validate(self.route["gate"])
+        return ticket, delivery.eligible(self,self.entry,ticket)
 
     def pinned(self, items):
         require(self.gate_entry() == self.entry, "Playtesting was restarted")
         if not self.actor_checked:
-            require(delivery.identity() == self.note["author"], "Trello identity changed")
+            require(self.board.member() == self.note["author"], "Board account changed")
             self.actor_checked = True
         # A moving target invalidates the pending plan. Repoll before issuing any write.
         if self.release_head() != self.release:
@@ -224,7 +225,7 @@ class Monitor(Acceptance):
     def verdict(self, args):
         return dict(pr_action="ready-for-review",pr=self.receipt["url"],head=self.receipt["head"],base=self.pr.target,
                     patch=self.s["patch"],entry=self.entry,destination=args.destination,
-                    list_id=args.list_id,human=args.human,**self.accepts.pack(args.checks),
+                    human=args.human,**{stage_key(self.p):args.stage_id},**self.accepts.pack(args.checks),
                     evidence=self.s["reviewed"]["evidence"],feedback=self.record["decision"]["digest"],
                     release=self.release)
 
@@ -232,15 +233,15 @@ class Monitor(Acceptance):
         self.approved_items = items
         args = SimpleNamespace(repo=self.info["repo"], number=self.receipt["number"],
                                base=self.info["base_branch"], destination=self.info["destination"],
-                               list_id=self.info["list_id"], human=self.info["human"],
+                               stage_id=field(self.info,"stage_id"), human=self.info["human"],
                                checks=self.accepts.unpack(verdict))
         preview = self.verdict(args)
         args.approve = grant_key(self.name, self.p, self.s,"accept",preview)
         self.accept(args)
 
-    def acknowledge(self, card, decision):
+    def acknowledge(self, ticket, decision):
         note = dict(author=self.note["author"],text=decision["text"])
-        found = delivery.find(card,note)
+        found = delivery.find(ticket,note)
         if not found and not decision.get("attempted"):
             require(self.armed, "No monitor grant")
             decision["attempted"] = utc()
@@ -256,10 +257,10 @@ class Monitor(Acceptance):
         print(utc(),decision["action"],"confirmed",decision["text"],flush=True)
 
     def tick(self):
-        card, items = self.read()
+        ticket, items = self.read()
         previous = self.record.get("decision",{})
         if previous.get("attempted") and not previous.get("reply"):
-            self.acknowledge(card,previous)
+            self.acknowledge(ticket,previous)
         if not items:
             require(not previous, "Tester feedback was removed")
             return
@@ -269,7 +270,7 @@ class Monitor(Acceptance):
                 self.complete_verdict(items,previous)
             elif not previous.get("reply"):
                 self.pinned(items)
-                self.acknowledge(card,previous)
+                self.acknowledge(ticket,previous)
             return
         if previous:
             require([dev.digest(i) for i in items[:len(previous["hashes"])]] == previous["hashes"],
@@ -285,7 +286,7 @@ class Monitor(Acceptance):
             print(utc(),"Additional feedback arrived. Reassessing on next poll.",flush=True)
             return
         if action != "approve":
-            sample, plan = self.show_gate(dict(destination=self.info["destination"],list_id=self.info["list_id"]),action)
+            sample, plan = self.show_gate(dict(destination=self.info["destination"],stage_id=field(self.info,"stage_id")),action)
             require(plan["sample"] == sample["sample"] and plan["ticket"] == sample["ticket"]
                     and plan["receipts"] == sample["receipts"] and plan["status"] == action
                     and plan["current"] == self.route["gate"], "Coordinator did not confirm feedback route")
@@ -306,9 +307,9 @@ class Monitor(Acceptance):
         if action == "approve":
             self.complete_verdict(items,decision)
         else:
-            card, current = self.read()
+            ticket, current = self.read()
             if current == items:
-                self.acknowledge(card, decision)
+                self.acknowledge(ticket, decision)
 
     def watch(self, key):
         require(key == self.watch_key, "Feedback authorization does not match this handoff")
@@ -339,9 +340,10 @@ def follow_key(job, done, allow_empty):
         return job.watch_key
     import github_review
     rule = github_review.policy(job.info)
-    require(rule and job.receipt.get("github_review") == rule and re.fullmatch("[a-f0-9]{24}", done)
-            and done not in job.p["lists"].values() and done != job.info["list_id"],
-            "Expected a bot-authored PR and separate Done list")
+    job.board.check_id(done)
+    require(rule and job.receipt.get("github_review") == rule
+            and done not in job.stages.values() and done != field(job.info,"stage_id"),
+            "Expected a bot-authored PR and separate Done stage")
     return dev.digest(["playtest-then-github-v1", job.watch_key, rule, done, allow_empty])
 
 
@@ -349,7 +351,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("--allow-waiver",action="store_true")
-    parser.add_argument("--github-review-done-list", metavar="LIST_ID",
+    parser.add_argument("--github-review-done-stage", "--github-review-done-list", metavar="STAGE_ID",
                         help="Continue with a native GitHub review watch after playtest acceptance")
     parser.add_argument("--allow-no-checks",action="store_true")
     parser.add_argument("--qa-cases", help="Allow only manual test prose edits in this Docs JSON file")
@@ -360,23 +362,23 @@ def main():
     args = parser.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+",args.name), "Invalid job")
     import project
-    directory = project.HOME/"trello-reader"
+    directory = project.board_lock()
     require(not (directory/"stop").exists(), "Board monitor stop is set")
     with board_monitor.exclusive(directory) as stop:
         job = Monitor(args.name,stop,args.allow_waiver,args.original_release,args.qa_cases)
-        done = args.github_review_done_list
+        done = args.github_review_done_stage
         key = follow_key(job, done, args.allow_no_checks)
         if args.preview:
             _, items = job.read()
             job.pinned(items)
-            print(json.dumps(dict(card=job.info["card_url"],pr=job.receipt["url"],head=job.receipt["head"],
+            print(json.dumps(dict(card=field(job.info,"ticket_url"),pr=job.receipt["url"],head=job.receipt["head"],
                                   release=job.release,eligible=len(items),allow_waiver=job.waiver,
                                   destination=job.info["destination"],
                                   interpreter=worker_roles.feedback_reader(job.p),qa_cases=job.qa_cases,key=key,
                                   github_review=job.info.get("github_review") if done else None,
                                   done=done,allow_empty=args.allow_no_checks)))
         else:
-            print(utc(),"Watching",job.info["card_url"],flush=True)
+            print(utc(),"Watching",field(job.info,"ticket_url"),flush=True)
             require(key == args.watch, "Unexpected playtest or GitHub approval policy")
             job.watch(job.watch_key)
     if not args.preview and done and job.s.get("accepted") and not stop.exists():

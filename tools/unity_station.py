@@ -97,7 +97,7 @@ def main():
     parser.add_argument("--approve")
     args = parser.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+", args.name), "Invalid job")
-    with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
+    with board_monitor.exclusive(project.board_lock()) as stop:
         shift = Development(args.name, stop)
         script = dev.safe_path(shift.folder.resolve(), "capture-after.cs").read_bytes()
         options = plan(shift, script, None, None, args.filter)

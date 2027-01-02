@@ -8,55 +8,90 @@ The upstream dashboard still says "Symphony Observability".
 
 The coordinator plans stage transitions. The station resolves the workers
 from a trusted local job and checks evidence for that project. The editorial
-demo uses simulated workers. Development jobs can use the signed-in Claude
-and Codex CLIs in either order.
+demo uses simulated workers. Development jobs use signed-in agent CLIs.
+Claude and Codex are built in, and either can implement or review.
 
 ### Assign development workers
 
 The first step implements the change and the second reviews it. Keep the
-stage names mapped to the project's board. Set each `worker` to `Claude CLI`,
-`Codex CLI`, or `Auto`. For example, this job asks Claude to implement and
-prefers a different model for review.
+stage names mapped to the project's board. List the approved models under
+`profiles` in the private job, in order of preference. A provider can have
+several profiles.
 
 ```json
 {
-  "queue": "Backlog",
-  "trigger": "Ready",
-  "steps": [
-    {"stage": "Implementation", "worker": "Claude CLI"},
-    {"stage": "Review", "worker": "Auto"}
+  "profiles": [
+    {"name": "large", "provider": "claude", "model": "CLAUDE_MODEL_ID", "effort": "high"},
+    {"name": "small", "provider": "claude", "model": "OTHER_CLAUDE_MODEL_ID", "effort": "medium"},
+    {"name": "second", "provider": "codex", "model": "CODEX_MODEL_ID", "effort": "medium"}
   ],
-  "gate": "Human verification"
+  "route": {
+    "queue": "Backlog",
+    "trigger": "Ready",
+    "steps": [
+      {"stage": "Implementation", "worker": "Auto"},
+      {"stage": "Review", "worker": "Auto"}
+    ],
+    "gate": "Human verification"
+  }
 }
 ```
 
-Give each enabled provider a local profile under `claude` or `codex` with
-an exact model ID and `effort` of `low`, `medium`, or `high`. Explicit choices
-take precedence. Auto prefers a different model from the other role.
-With both roles automatic, the current tie break picks Codex first if
-configured. With just one provider the two sessions can use the same model.
-Review always uses a fresh tool-free session. Unknown assignments, missing
-pinned profiles and mismatched worker receipts stop the job. A CLI failure
-never silently switches provider. Preview the resolved roles and reapprove
-after changes. Codex's model label records the request. Claude's records
-the reported model. The optional Trello language classifier still needs
-its own Codex configuration.
+Each `worker` is a profile name, `Claude CLI` or `Codex CLI` for any profile
+of that provider, or `Auto` for any profile. With the profiles above:
+
+| Implementation | Review | Result |
+| --- | --- | --- |
+| `Auto` | `Auto` | `large` implements, `second` reviews. Cross-provider. |
+| `second` | `Auto` | `second` implements, `large` reviews. Cross-provider. |
+| `small` | `large` | Two models from one provider. Cross-model. |
+| `large` | `large` | Refused before any work starts. |
+
+**Review always uses a different model from implementation**, in a fresh
+tool-free session. A second session of the same model is not enough. Dated
+and `-latest` names of one model count as the same model. Explicit choices
+take precedence, then another provider, then the order of `profiles`.
+
+The preview, dashboard, review receipt, comparison page and draft PR say
+whether the review was cross-provider or only cross-model. Prefer
+cross-provider when you have both subscriptions.
+
+Model IDs are exact and `effort` is `low`, `medium`, or `high`. Unknown
+assignments, missing profiles and mismatched worker receipts stop the job.
+A CLI failure never silently switches provider. Preview the resolved roles
+and reapprove after changes. Codex's model label records the request.
+Claude's records the reported model.
+
+Earlier jobs with one `codex` and one `claude` object instead of `profiles`
+stay valid and keep their assignments. A job cannot use both forms. Earlier
+jobs that resolve both roles to one model are now refused, including by the
+monitors of an already published draft.
+
+`feedback_worker` optionally names the profile that classifies playtest
+comments. It defaults to the first profile, which is Codex for an earlier
+job that has one.
+
+Agent roles are separate from board access. Live Trello reads and moves
+through MCP still go through the Codex CLI's signed-in app connection, even
+when Codex has no role in the job. No Codex model runs for those calls.
 
 ### Run a live Python example
 
 Build the coordinator with `docker compose build coordinator` and have
-`python:3.13-slim` available locally. Sign in to both CLIs. Replace the model
-IDs below with IDs supported by your subscriptions. This exercise uses quota.
+`python:3.13-slim` available locally. Sign in to each CLI you name. Replace the
+model IDs below with IDs supported by your subscriptions. This exercise uses quota.
 It needs no account on a tracker, no game engine and no GitHub credentials.
 
 ```sh
-python -B tools/check_development.py --live --claude CLAUDE_MODEL_ID --codex CODEX_MODEL_ID
+python -B tools/check_development.py --live --implement claude:CLAUDE_MODEL_ID --review codex:CODEX_MODEL_ID
 ```
+
+Swap the two values to reverse the roles, or name two models from one provider.
 
 This authorizes one generated pagination task in a disposable linked
 worktree. The synthetic board starts at Ready. A real Docker coordinator
-orders the handoffs. Claude proposes the edit, the host applies the scoped
-patch and compares eight cases before and after, and Codex reviews it.
+orders the handoffs. The implementer proposes the edit, the host applies the
+scoped patch and compares eight cases before and after, and the reviewer checks it.
 Only the fixture grants its own operations. A real project still requires
 separate local grants. The example stops at human verification, removes
 the worktree and prints a private evidence directory. Inspect
@@ -230,7 +265,7 @@ shows the last snapshot until it becomes stale.
 ## Read-only CLI clock drill
 
 Use this variant to exercise two real host sessions with a single fixed calculation.
-It uses the signed-in Codex and Claude CLIs and can consume subscription quota.
+It uses both signed-in agent CLIs, in either order, and can consume subscription quota.
 The host still makes the three approved Trello moves. The CLIs receive no card
 text, board credentials or project path in their prompts. They run with tools
 disabled in temporary folders under the host user account. This setup provides
@@ -239,14 +274,14 @@ no VM boundary. Use it only for the fixed exercise.
 1. Follow the setup above with a fresh card. For the project `demo`, store the
    route and grant in `~/.harmonics/workflows/demo-clock.json` and
    `~/.harmonics/grants/demo-clock.json`. Use exactly two steps with worker
-   names `Codex CLI` and `Claude CLI`, in that order. Add the top-level field
+   names `Codex CLI` and `Claude CLI`, in either order. Add the top-level field
    `"exercise": "clock-v1"` to the grant. Keep the exact card, IDs and short expiry.
 2. Start `python -B tools/trello_drill.py demo --live --clock` on the host.
    Verify the ticket and waiting stage on the local dashboard. Move the card to
    the trigger list when ready.
-3. Codex calculates six clock strings from fixed millisecond values. The host
-   verifies every value locally before passing the validated array to Claude.
-   Claude independently recalculates all six and must return a passing verdict.
+3. The first worker calculates six clock strings from fixed millisecond values.
+   The host verifies every value locally before passing the validated array to
+   the second, which recalculates all six and must return a passing verdict.
    Check the dashboard for the requested Codex model, reported Claude model,
    requested effort, results and confirmed transitions. The regular Symphony
    worker count excludes these external CLI sessions.
@@ -287,7 +322,7 @@ not trigger another turn. Stop with `python -B tools/trello_read.py --stop`.
 
 The interpreter gets up to six recent eligible comments on the current revision
 (800 characters each), the previous question and supported clock settings.
-It uses a separate signed-in, tool-free Codex session. This sends eligible text
+It uses a separate tool-free session of the first step's CLI. This sends eligible text
 to the model provider. Keep secrets off the card. Responses must select an
 approved question, a validated display change or approval. The two workers
 receive only validated settings. The dashboard preview represents these six
@@ -345,7 +380,8 @@ tested revision and has no write tools.
 | route, lists | Two ordered [worker assignments](#assign-development-workers) and a map from five list names to IDs |
 | repository, worktree, branch, base | Absolute main and linked checkout paths, dedicated branch and full base SHA |
 | files, context, brief | Approved files and read-only context for the selected verifier, plus trusted local instructions |
-| codex, claude | Each has an explicit `model` ID and `effort`. Choose separately, with a signed-in preflight. |
+| profiles | Approved [worker profiles](#assign-development-workers), with a signed-in preflight. Earlier jobs use one `codex` and one `claude` object. |
+| feedback_worker | Optional profile that classifies playtest comments |
 | issued, expires | UTC timestamps, at most one hour apart |
 | tests, pipeline, capture | Unity jobs use tracked C# under Assets, C# or Markdown context, test names, output format and capture details |
 | verification | [Python cases](#configure-python-checks) for a single module. Omit for the existing Unity workflow. |
@@ -818,7 +854,7 @@ must match the original publisher. Keep Docker and the host online.
 The private monitor journal lives beside the original handoff. The monitor
 reads the designated tester's eligible comments from the current handoff,
 including those that arrived before startup. Only changed input goes to
-a tool-free Codex classifier. The station checks exact comment excerpts
+a tool-free classifier, using any [configured profile](#assign-development-workers). The station checks exact comment excerpts
 for approval and each platform, then asks the coordinator for a decision.
 The interpreter cannot supply commands, routes, links or reply text.
 Praise alone leaves sign-off open. Approval alone leaves both platform

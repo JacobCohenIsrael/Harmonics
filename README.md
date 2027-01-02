@@ -20,14 +20,16 @@ flowchart LR
     A[Intake] --> B[Selected] --> C[Draft] --> D[Proof] --> E[Signoff]
 ```
 
-In a software workflow, **implementation and review are roles**. Either
-Claude or Codex can take either role. Automatic assignment prefers a
-different model for review. A fresh session checks the tested revision
-even when both roles use the same model.
+In a software workflow, **implementation and review are roles**. Any
+configured agent can take either one. The two built-in agent CLIs, Claude
+and Codex, work in both directions. Review always uses a fresh session and
+**a different model**. Automatic assignment prefers a model from another
+provider, then another model from the same provider. Harmonics refuses a
+job that would let a model review its own work.
 
 Each project supplies its own checks. A [live Python example](HARMONICS.md#run-a-live-python-example)
-uses Claude to fix a pagination bug and Codex to review the patch.
-It compares function outputs before and after in isolated containers.
+asks one agent to fix a pagination bug and another to review the patch.
+You choose which. It compares function outputs before and after in isolated containers.
 The Unity integration uses Editor tests and matching screenshots.
 
 ## Follow a software change

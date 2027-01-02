@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Harmonics · Station</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body>
+<header><div class="wrap bar"><div class="brand"><svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#563bc0"/><path d="M8 17v5m5-11v16m6-21v26m6-20v14m5-10v6" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/></svg>Harmonics <span>Station</span></div>
+<div class="bar"><a class="link" href="http://127.0.0.1:4317/" target="_blank" rel="noreferrer">Coordinator ↗</a><button id="stop" hidden>Stop shift</button></div></div></header>
+<main class="wrap"><div id="error" role="alert" hidden></div><p id="loader">Connecting to this station…</p>
+<section id="app" hidden>
+<div class="bar meta"><div><span id="beacon" class="badge"></span> <span id="name"></span></div><div id="timer"></div></div>
+<h1 id="title"></h1>
+<div class="bar crumb"><div><a id="ticket" target="_blank" rel="noreferrer"></a><span id="repo"></span></div><a id="pr" hidden target="_blank" rel="noreferrer">View PR ↗</a></div>
+<ol id="path" aria-label="Workflow"></ol>
+<div class="columns">
+<div>
+<section class="panel decision" aria-live="polite">
+<div class="brow" id="kind">STATION</div><h2 id="action"></h2><p id="detail"></p>
+<div id="design" hidden><h3 id="style"></h3><div class="references"><img id="reference0" alt="Selected first preview"><img id="reference1" alt="Selected second preview"></div><small>Chosen in visual review · reference only</small></div>
+<div id="evidence" hidden><div id="pictures"><figure><figcaption>Before</figcaption><img id="before" alt="Before capture"></figure><figure><figcaption>After</figcaption><img id="after" alt="After capture"></figure></div><small id="caption"></small></div>
+<div id="diff" hidden><h3>Proposed changes</h3><pre id="changes"></pre></div>
+<div id="publication" hidden><h3>Draft preview</h3><pre id="body"></pre></div>
+<div id="verdict" hidden>
+<label>PC Editor<select id="editor"><option value="">Select a result</option><option value="passed">Passed on this revision</option><option value="waived">Explicitly waive</option></select></label>
+<label>Android<select id="device"><option value="">Select a result</option><option value="passed">Passed on this revision</option><option value="waived">Explicitly waive</option></select></label>
+</div>
+<div id="openplay" hidden><button id="openeditor">Open Unity for playtesting</button>
+<small>Launches a visible Editor on this worktree. You control when it closes. No verdict or publication.</small></div>
+<div id="confirm" hidden><button class="primary" id="yes"></button><small id="key"></small></div>
+</section>
+<section class="panel"><details id="saved" hidden><summary>Unity serialization diff</summary><pre id="actual"></pre></details><h2>Task scope</h2><p id="description"></p><details id="scope"><summary>Worker inputs and permissions</summary><pre id="inputs"></pre></details><details hidden id="pdetail"><summary>Reviewed patch</summary><pre id="oldpatch"></pre></details></section>
+</div>
+<aside><section class="panel"><h2>Workers</h2><div id="workers"></div></section>
+<section class="panel"><div class="bar"><h2>Activity</h2><small>UTC</small></div><ol id="feed"></ol></section></aside>
+</div>
+<footer>Local control panel <span>•</span> Single-use approvals <span>•</span> No merge or release</footer></section>
+</main></body></html>

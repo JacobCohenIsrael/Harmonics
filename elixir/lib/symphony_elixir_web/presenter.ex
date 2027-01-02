@@ -24,6 +24,7 @@ defmodule SymphonyElixirWeb.Presenter do
           codex_totals: snapshot.codex_totals,
           rate_limits: snapshot.rate_limits
         }
+        |> put_board(Map.get(snapshot, :board))
 
       :timeout ->
         %{generated_at: generated_at, error: %{code: "snapshot_timeout", message: "Snapshot timed out"}}
@@ -31,6 +32,21 @@ defmodule SymphonyElixirWeb.Presenter do
       :unavailable ->
         %{generated_at: generated_at, error: %{code: "snapshot_unavailable", message: "Snapshot unavailable"}}
     end
+  end
+
+  defp put_board(payload, nil), do: payload
+  defp put_board(payload, %{error: _}), do: Map.put(payload, :board, %{status: "unavailable"})
+
+  defp put_board(payload, board) do
+    Map.put(payload, :board, %{
+      status: "read_only",
+      name: board.name,
+      captured_at: board.captured_at,
+      monitor: Map.get(board, :monitor),
+      flow: Map.get(board, :flow),
+      columns: board.columns,
+      issues: Enum.map(board.issues, &Map.take(&1, [:identifier, :title, :state, :url]))
+    })
   end
 
   @spec issue_payload(String.t(), GenServer.name(), timeout()) :: {:ok, map()} | {:error, :issue_not_found}

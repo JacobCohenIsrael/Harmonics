@@ -78,9 +78,99 @@ defmodule SymphonyElixirWeb.DashboardLive do
           </p>
         </section>
       <% else %>
+        <section :if={@payload[:board]} class="section-card" id="board-preview">
+          <div class="section-header">
+            <div>
+              <p class="eyebrow">{if @payload.board[:flow], do: "Workflow drill · Scoped card moves", else: "Read-only board · Workers disabled"}</p>
+              <%= if @payload.board.status == "read_only" do %>
+                <h2 class="section-title">{@payload.board.name}</h2>
+                <p class="section-copy">Last successful read · {@payload.board.captured_at}</p>
+                <%= if monitor = @payload.board.monitor do %>
+                  <% age = runtime_seconds_from_started_at(@payload.board.captured_at, @now) %>
+                  <div class="board-monitor" role="status">
+                    <strong :if={age <= 3 * monitor.interval} class="sync-recent">{String.upcase(monitor.connection)} · Updated {max(age, 0)}s ago</strong>
+                    <strong :if={age > 3 * monitor.interval} class="sync-stale">Stale · Check the host monitor</strong>
+                    <span>Poll delay {monitor.interval}s</span>
+                    <span>Successful reads {monitor.reads}</span>
+                    <span>Changes detected {monitor.changes}</span>
+                  </div>
+                <% else %>
+                  <p class="section-copy">Single snapshot · Start the host monitor for automatic updates.</p>
+                <% end %>
+              <% else %>
+                <h2 class="section-title">Waiting for a valid board snapshot</h2>
+              <% end %>
+            </div>
+          </div>
+          <%= if @payload.board.status == "read_only" do %>
+            <%= if flow = @payload.board[:flow] do %>
+              <div class="stage-flow" id="workflow" role="status">
+                <p class="eyebrow">{if is_list(flow[:reports]), do: "Read-only CLI sessions · Live card moves", else: "Workflow drill · Live card moves"}</p>
+                <%= if flow.status == "blocked" do %>
+                  <strong>Workflow paused · Check the local run log</strong>
+                <% else %>
+                  <h3>
+                    <%= case flow.status do %>
+                      <% "waiting" -> %>
+                        Waiting for you to move {flow.ticket} to {hd(flow.timeline).stage}
+                      <% "work" -> %>
+                        {flow.actor} · Awaiting a verified result in {flow.current}
+                      <% "move" -> %>
+                        {flow.actor} · {flow.current} → {flow.target}
+                      <% "human" -> %>
+                        {flow.current} · Waiting for your verdict
+                      <% "clarify" -> %>
+                        Waiting for clarification on the card
+                      <% "revise" -> %>
+                        Changes requested · Returning to {flow.target}
+                      <% "approve" -> %>
+                        Approved · Preparing a simulated PR
+                      <% "accepted" -> %>
+                        {flow.current} · Approved · Simulated PR only
+                    <% end %>
+                  </h3>
+                  <ol>
+                    <li :for={{step, index} <- Enum.with_index(flow.timeline)} class={if step.stage == flow.current, do: "current"}>
+                      <strong>{step.stage}</strong>
+                      <span>{step.actor}</span>
+                      <small :if={index > 0}>{Enum.at(flow.receipts, index - 1) || "Pending"}</small>
+                      <small :if={index == 0}>Manual start</small>
+                    </li>
+                  </ol>
+                  <%= if feedback = flow[:feedback] do %>
+                    <p class="eyebrow">Revision {feedback.revision} · {feedback.state} · Human feedback</p>
+                    <div class="sample-row" :if={feedback.preview != []}>
+                      <div :for={item <- feedback.preview}>
+                        <small>{item["label"]}</small>
+                        <strong style={"color: " <> item["color"]}>{item["value"]}</strong>
+                      </div>
+                    </div>
+                  <% end %>
+                  <div :for={report <- flow.reports || []} class="workflow-report">
+                    <strong>{report["actor"]} · Passed</strong>
+                    <span>{report["model"]} ({report["basis"]}) · {report["effort"]} effort requested · {report["finished"]}</span>
+                    <code>{report["summary"]}</code>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+            <ul class="board-counts">
+              <li :for={column <- @payload.board.columns} class={if column.count > 0, do: "occupied"}>
+                {column.name} <strong>{column.count}</strong>
+              </li>
+            </ul>
+            <p :if={@payload.board.issues == []} class="empty-state">No open items.</p>
+            <div :for={issue <- @payload.board.issues} class="board-item">
+              <.issue_identifier identifier={issue.identifier} url={issue.url} />
+              <span>{issue.title}</span>
+              <span class="state-badge">{issue.state}</span>
+            </div>
+          <% end %>
+        </section>
+
         <section class="metric-grid">
           <article class="metric-card">
-            <p class="metric-label">Running</p>
+            <p class="metric-label">Running in Docker</p>
             <p class="metric-value numeric"><%= @payload.counts.running %></p>
             <p class="metric-detail">Active issue sessions in the current runtime.</p>
           </article>

@@ -1,0 +1,45 @@
+name: harmonics
+services:
+  coordinator:
+    build: .
+    image: harmonics:local
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/4000; printf 'GET /api/v1/state HTTP/1.0\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '\"counts\"' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+  dashboard:
+    image: haproxy:3.2-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    depends_on:
+      coordinator:
+        condition: service_healthy
+        restart: true
+    networks: [default, web]
+    ports:
+      - "127.0.0.1:4317:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 96m
+    configs:
+      - source: dashboard_config
+        target: /usr/local/etc/haproxy/haproxy.cfg
+configs:
+  dashboard_config:
+    file: ./haproxy.cfg
+networks:
+  web: {}
+  default:
+    internal: true

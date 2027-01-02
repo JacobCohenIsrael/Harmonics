@@ -1,0 +1,30 @@
+{
+  "board": "aaaaaaaaaaaaaaaaaaaaaaaa",
+  "workspace": "bbbbbbbbbbbbbbbbbbbbbbbb",
+  "card": "cccccccccccccccccccccccc",
+  "title": "[DRILL] Check editorial handoffs",
+  "description": "Simulation only. Stop for signoff.",
+  "lists": [
+    {
+      "stage": "Intake",
+      "id": "dddddddddddddddddddddddd"
+    },
+    {
+      "stage": "Selected",
+      "id": "eeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
+      "stage": "Draft",
+      "id": "ffffffffffffffffffffffff"
+    },
+    {
+      "stage": "Proof",
+      "id": "000000000000000000000000"
+    },
+    {
+      "stage": "Signoff",
+      "id": "111111111111111111111111"
+    }
+  ],
+  "expires": "2000-01-01T00:00:00Z"
+}

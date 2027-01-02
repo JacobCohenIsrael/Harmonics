@@ -16,7 +16,8 @@ defmodule SymphonyElixir.Tracker do
     "gitlab" => SymphonyElixir.GitLab.Adapter,
     "jira" => SymphonyElixir.Jira.Adapter,
     "linear" => SymphonyElixir.Linear.Adapter,
-    "memory" => SymphonyElixir.Tracker.Memory
+    "memory" => SymphonyElixir.Tracker.Memory,
+    "trello" => SymphonyElixir.Trello.Adapter
   }
 
   @callback fetch_issues_by_states([String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
@@ -26,7 +27,10 @@ defmodule SymphonyElixir.Tracker do
   @callback secret_environment_names(map()) :: [String.t()]
   @callback validate_config(map()) :: :ok | {:error, term()}
 
-  @optional_callbacks agent_tool_specs: 0,
+  @callback read_only_snapshot(map()) :: {:ok, map()} | {:error, atom()}
+
+  @optional_callbacks read_only_snapshot: 1,
+                      agent_tool_specs: 0,
                       execute_agent_tool: 3,
                       validate_config: 1
 
@@ -81,6 +85,17 @@ defmodule SymphonyElixir.Tracker do
       else
         :ok
       end
+    end
+  end
+
+  @doc "An observation-only provider owns no workers or workspaces."
+  @spec observer(map()) :: module() | nil
+  def observer(%{kind: kind}) do
+    with {:ok, module} <- adapter_for_kind(kind),
+         true <- Code.ensure_loaded?(module) and function_exported?(module, :read_only_snapshot, 1) do
+      module
+    else
+      _ -> nil
     end
   end
 

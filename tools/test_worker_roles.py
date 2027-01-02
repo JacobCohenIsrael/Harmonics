@@ -90,6 +90,19 @@ class Assignments(TestCase):
             ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", True),
             ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929-latest", True),
             ("claude-sonnet-4-5-latest", "claude-sonnet-4-5-20250929", True),
+            ("claude-sonnet-5", "claude-sonnet-5.0", True),
+            ("claude-sonnet-5-6", "claude-sonnet-5.6", True),
+            ("claude-sonnet-5-6", "us.anthropic.claude-sonnet-5-6", True),
+            ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6-20260901-v2", True),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6-v1", True),
+            ("gpt-5", "gpt-5.0", True),
+            ("gpt-5-codex", "gpt-5.0-codex", True),
+            ("gpt-5", "gpt-5.5", False),
+            ("gpt-5", "gpt-50", False),
+            ("gpt-5-codex", "gpt-5", False),
+            ("gpt-1.0.1", "gpt-1.1", False),
+            ("model-v1", "model-v2", False),
+            ("claude-sonnet-5", "us.anthropic.claude-sonnet-5-6-v1", False),
             ("claude-opus-4-0", "claude-opus-4-20250514", True),
             ("claude-sonnet-4-5", "claude-sonnet-5-6", False),
             ("claude-opus-4", "claude-opus-4-1", False),
@@ -105,7 +118,8 @@ class Assignments(TestCase):
                     self.assertEqual([w["model"] for w in roles.resolve(policy)], [first, second])
 
     def test_floating_aliases_are_refused_before_a_session(self):
-        names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest"]
+        names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest",
+                 "gpt-latest", "chatgpt-latest", "us.anthropic.claude-opus"]
         for alias in names:
             for other in ("claude-sonnet-5-6", "claude-opus-5-6"):
                 policy = self.named("one", "two", ("one", "claude", other), ("two", "claude", alias))

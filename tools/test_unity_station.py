@@ -23,9 +23,10 @@ class NativeTests(TestCase):
                                s=dict(applied=1, consumed=dict(apply={}), binding="fixture", updated=dev.hashes(SOURCE),
                                       original=dict(before=dev.png(root/"before.png")), patch=dev.digest("example")))
         self.shift.flow.events = [dict()]
+        self.shift.name = "fixture"
         self.shift.checkout.snapshot.return_value = SOURCE
         self.plan = station.plan(self.shift, b"trusted", 12, 34, "Class")
-        self.key = grant_key(self.shift.p, self.shift.s, "verify-and-review", self.plan)
+        self.key = grant_key(self.shift.name, self.shift.p, self.shift.s, "verify-and-review", self.plan)
 
     def test_no_implicit_permission(self):
         with mock.patch("unity_station.editor") as call:

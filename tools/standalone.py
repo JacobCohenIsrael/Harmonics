@@ -221,12 +221,12 @@ class Live(Acceptance):
             inputs = self.inputs("implement")
             require(inputs == s["baseline"] and inputs["source"] == self.info["hashes"], "Baseline changed")
             self.ui.event("Submitting the approved brief to " + self.workers[0]["actor"])
-            self.execute("implement", grant_key(self.p, s, "implement", inputs))
+            self.execute("implement", grant_key(self.name, self.p, s, "implement", inputs))
         patch = (self.folder/"change.diff").read_text(encoding="utf-8")
         require(dev.digest(patch) == s["patch"], "Patch file changed")
         ui.update(patch=patch, patch_id=s["patch"], step=2, results=[s["implementation"]])
         if not s.get("applied"):
-            key = grant_key(self.p, s, "apply", self.inputs("apply"))
+            key = grant_key(self.name, self.p, s, "apply", self.inputs("apply"))
             if "design" in self.p:
                 ui.ask("Save the selected treatment in Unity?", "Save prefab and verify",
                        "Approve one save to " + self.p["files"][0] + " with the settings below. Unity will "
@@ -246,7 +246,7 @@ class Live(Acceptance):
         if not s.get("reviewed"):
             inputs = self.inputs("review")
             require(inputs["evidence"] == s["verified"], "Evidence changed")
-            key = grant_key(self.p, s, "review", inputs)
+            key = grant_key(self.name, self.p, s, "review", inputs)
             if not automatic_draft.authorize(self,"review",key):
                 ui.ask("Authorize independent review?", "Approve review", self.workers[1]["actor"] + " receives the scoped files, task, "
                        "diff and test count without tools. A clean verdict unlocks draft preparation.", key)
@@ -327,7 +327,7 @@ class Live(Acceptance):
         answer = delivery.collect(self,preview,lambda: self.inspect(args) == preview)
         args.editor, args.device = answer["editor"], answer["device"]
         preview.update(editor=args.editor, device=args.device)
-        args.approve = grant_key(self.p, self.s, "accept", preview)
+        args.approve = grant_key(self.name, self.p, self.s, "accept", preview)
         self.accept(args)
         ui.event("Ready to Merge · PR ready for review, unmerged", 5, mode="complete")
 

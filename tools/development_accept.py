@@ -103,7 +103,7 @@ class Acceptance(Development):
                 re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repo) and args.number > 0 and
                 0 < len(args.human.strip()) <= 100, "Invalid PR or destination")
         verified = self.inspect(args)
-        key = grant_key(self.p, self.s, "accept", verified)
+        key = grant_key(self.name, self.p, self.s, "accept", verified)
         if not args.approve:
             print(json.dumps(dict(preview=verified, digest=key, expires=self.p["expires"]), indent=2))
             return

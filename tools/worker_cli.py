@@ -1,6 +1,7 @@
 """Run provider CLIs with no project access tools in disposable working directories."""
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -21,8 +22,12 @@ def command(index, model, effort, system):
         args = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                 "--sandbox", "read-only", "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
                 "-c", f'model_reasoning_effort="{effort}"', "-m", model]
+        # No subagents, and none of the built-in file, patch or MCP functions that scripts could call.
+        args.extend(["-c", "agents.enabled=false", "-c", "skills.include_instructions=false",
+                     "-c", 'features.code_mode.excluded_tool_namespaces=["functions"]'])
         for feature in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "computer_use",
-                        "image_generation", "multi_agent", "shell_snapshot"):
+                        "image_generation", "multi_agent", "shell_snapshot", "view_image", "browser_use",
+                        "in_app_browser", "goals", "memories", "sleep_tool", "skill_search", "tool_suggest"):
             args.extend(["--disable", feature])
         return args + ["-"]
     require(index == 1, "Unexpected worker")
@@ -32,8 +37,19 @@ def command(index, model, effort, system):
             "--system-prompt", system]
 
 
+def no_global_instructions():
+    """Codex adds these files to every session and has no option to skip them."""
+    for name in ("AGENTS.md", "AGENTS.override.md"):
+        path = Path.home()/".codex"/name
+        require(not path.exists() or (path.is_file() and not path.read_bytes().strip()),
+                "Codex would add ~/.codex/" + name + " to this worker's approved input. "
+                "Move that file away while Harmonics uses Codex")
+
+
 def invoke(args, prompt, timeout):
     args = list(args)
+    if args[0] == "codex":
+        no_global_instructions()
     args[0] = shutil.which(args[0])
     require(args[0], "Missing signed-in CLI")
     env = {k: v for k, v in os.environ.items() if k.upper() in KEEP}

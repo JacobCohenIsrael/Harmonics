@@ -1,19 +1,23 @@
 """No accounts, Docker daemon or model calls needed for these contract tests."""
+import base64
 from copy import deepcopy
 import json
 from pathlib import Path
+import os
 import subprocess
+import sys
 import tempfile
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipUnless
 
 from board_connections import ReadError
 from check_development import example
 import development as dev
-from development_shift import Development, grant_key
+from development_shift import Development, grant_key, granted
 from pilot_pr import Draft
 import project_checks as checks
+import worker_cli
 import worker_roles as roles
 
 
@@ -225,11 +229,33 @@ class Assignments(TestCase):
 
     def test_role_and_effort_changes_invalidate_grant(self):
         state = dict(binding="demo")
-        key = grant_key(job(), state, "apply", {})
+        key = grant_key("one", job(), state, "apply", {})
         updated = job()
         updated["codex"]["effort"] = "low"
         for p in (job("Codex CLI", "Claude CLI"), updated):
-            self.assertNotEqual(key, grant_key(p, state, "apply", {}))
+            self.assertNotEqual(key, grant_key("one", p, state, "apply", {}))
+
+
+    def test_spent_receipts_without_the_job_name_still_verify(self):
+        state = dict(binding="demo")
+        earlier = dev.digest([job(), "demo", "accept", {}])
+        for digest, name, valid in [(earlier, "one", True), (grant_key("one", job(), state, "accept", {}), "one", True),
+                                    (grant_key("two", job(), state, "accept", {}), "one", False),
+                                    (dev.digest([job(), "demo", "review", {}]), "one", False)]:
+            self.assertEqual(granted(digest, name, job(), state, "accept", {}), valid)
+
+    def test_global_codex_instructions_are_refused(self):
+        with TemporaryDirectory() as home, mock.patch.object(worker_cli.Path, "home", return_value=Path(home)), \
+             mock.patch("worker_cli.subprocess.run") as run:
+            (Path(home)/".codex").mkdir()
+            for name in ("AGENTS.md", "AGENTS.override.md"):
+                file = Path(home)/".codex"/name
+                file.write_text("Always add a footer")
+                with self.assertRaisesRegex(ReadError, "approved input"):
+                    worker_cli.invoke(worker_cli.command(0, "model-a", "low", ""), "task", 1)
+                file.write_text("\n")
+                worker_cli.no_global_instructions()
+            run.assert_not_called()
 
 
 class Verification(TestCase):
@@ -274,22 +300,96 @@ class Verification(TestCase):
         with self.assertRaises(ReadError):
             self.adapter.evidence(self.job.s)
 
-    def test_no_mount_or_expected_results_sent_to_docker(self):
-        with mock.patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"[2]")) as run:
+    def docker(self, output=b"[2]", status=0, context=b"unix:///var/run/docker.sock", left=b""):
+        """Stand in for the Docker commands around the check. The check's own process is real."""
+        calls = []
+        def run(args, **opts):
+            calls.append(args)
+            return SimpleNamespace(returncode=0, stdout=context if args[1] == "context" else left)
+        def start(args, **opts):
+            calls.append(args)
+            script = f"import sys; data=sys.stdin.buffer.read(); sys.stdout.buffer.write({output!r}); sys.exit({status})"
+            return popen([sys.executable, "-c", script], **opts)
+        popen = subprocess.Popen
+        self.enterContext(mock.patch.object(subprocess, "run", side_effect=run))
+        self.enterContext(mock.patch.object(subprocess, "Popen", side_effect=start))
+        self.enterContext(mock.patch.object(checks.time, "sleep"))
+        return calls
+
+    def test_no_mount_proxy_or_expected_results_sent_to_docker(self):
+        calls = self.docker()
+        sent = []
+        bounded = checks.bounded
+        with mock.patch.object(checks, "bounded", side_effect=lambda cmd, data, limit: (
+                sent.append(json.loads(data)), bounded(cmd, data, limit))[1]):
             self.adapter.applied(self.job, self.old, self.new)
-        for call in run.call_args_list:
-            args = call.args[0]
-            for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--pull=never", "--user=65534:65534"):
+        runs = [a for a in calls if a[:2] == ["docker", "run"]]
+        self.assertEqual(len(runs), 2)
+        for args in runs:
+            for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--pull=never", "--user=65534:65534",
+                         "--env=HTTP_PROXY=", "--env=https_proxy="):
                 self.assertIn(flag, args)
             self.assertFalse(set(args) & {"-v", "--mount", "--volume", "--privileged", "-e"})
-            self.assertEqual(json.loads(call.kwargs["input"])[1:], ["total", [[1]]])
+            self.assertIn(["docker", "rm", "-f", args[args.index("--name")+1]], calls)
+        self.assertEqual([[base64.b64decode(s[0]), *s[1:]] for s in sent],
+                         [[b"before", "total", [[1]]], [b"after", "total", [[1]]]])
 
     def test_invalid_result_and_container_failure_stop_the_run(self):
-        for status, data in [(0, b"[]"), (1, b"[2]"), (0, b"{}")]:
-            response = SimpleNamespace(returncode=status, stdout=data)
-            with mock.patch.object(subprocess, "run", return_value=response), self.assertRaises(ReadError):
-                self.adapter.applied(self.job, self.old, self.new)
+        for status, data in [(0, b"[]"), (1, b"[2]"), (0, b"{}"), (0, b"x"*200_000)]:
+            with self.subTest(status=status, size=len(data)):
+                calls = self.docker(data, status)
+                with self.assertRaises(ReadError):
+                    self.adapter.applied(self.job, self.old, self.new)
+                self.assertEqual([a[:3] for a in calls][-2:], [["docker", "rm", "-f"], ["docker", "ps", "-aq"]])
         self.assertNotIn("case_report", self.job.s)
+
+    def test_overflow_and_stall_are_stopped_while_running(self):
+        for script, message in [("import os\nwhile True: os.write(1, b'x'*65536)", "too much output"),
+                                ("import time; time.sleep(60)", "timed out"),
+                                ("import os, time; os.close(1); time.sleep(60)", "timed out")]:
+            with self.subTest(script=script), self.assertRaisesRegex(ReadError, message):
+                checks.bounded([sys.executable, "-c", script], b"{}", 1)
+
+    def test_container_is_removed_after_any_error_and_a_leftover_is_reported(self):
+        calls = self.docker()
+        with mock.patch.object(checks, "bounded", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            checks.run_cases("image", b"", "total", [[1]])
+        self.assertEqual(calls[-2][:3], ["docker", "rm", "-f"])
+        self.docker(left=b"abc\n")
+        with self.assertRaisesRegex(ReadError, "Could not remove the check container harmonics-check-"):
+            checks.run_cases("image", b"", "total", [[1]])
+
+    def test_remote_docker_is_refused(self):
+        for context in (b"tcp://build.example.invalid:2376", b"ssh://user@example.invalid",
+                        b"npipe:////example.invalid/pipe/docker", b""):
+            calls = self.docker(context=context)
+            with self.assertRaisesRegex(ReadError, "local Docker"):
+                checks.run_cases("image", b"", "total", [[1]])
+            self.assertEqual(len(calls), 1)
+
+    def test_coding_declaration_cannot_hide_code(self):
+        hidden = b"# coding: raw_unicode_escape\ndef total(x):\n    # \\u000a    return 2\n    return 1\n"
+        found = {}
+        exec(compile(hidden, "module", "exec"), found)
+        self.assertEqual(found["total"](1), 2)  # What a reviewer reads says 1.
+        for raw in (hidden, b"\n# -*- coding: latin-1 -*-\n", b"# coding: unknown\n", b"\xef\xbb\xbf# coding: latin-1\n"):
+            calls = self.docker()
+            with self.assertRaisesRegex(ReadError, "must be UTF-8"):
+                checks.run_cases("image", raw, "total", [[1]])
+            self.assertEqual(calls, [])
+        for raw in (b"x = 1\r\n", b"# coding: utf-8\n", b"# coding: utf8\n", b"\xef\xbb\xbf# coding: utf-8\n"):
+            self.assertEqual(base64.b64decode(checks.module_source(raw)), raw)
+
+    @skipUnless(os.name == "posix", "File modes need macOS or Linux")
+    def test_source_keeps_its_file_mode(self):
+        file = self.folder/"tool.py"
+        for mode in (0o755, 0o644, 0o640):
+            file.write_bytes(b"old")
+            file.chmod(mode)
+            dev.atomic(file, b"new", file.stat().st_mode & 0o777)
+            self.assertEqual((file.read_bytes(), file.stat().st_mode & 0o777), (b"new", mode))
+        dev.atomic(file, b"private")
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
 
     def test_changed_revision_blocks_before_execution(self):
         self.job.checkout.snapshot.return_value = self.old

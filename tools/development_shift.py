@@ -24,8 +24,15 @@ def deadline(stamp):
     return (when - datetime.now(timezone.utc)).total_seconds()
 
 
-def grant_key(policy, state, op, inputs):
-    return dev.digest([policy, state["binding"], op, inputs])
+def grant_key(name, policy, state, op, inputs):
+    """One approval covers one operation of one named job."""
+    return dev.digest([name, policy, state["binding"], op, inputs])
+
+
+def granted(digest, name, policy, state, op, inputs):
+    """Check a spent receipt. Receipts from before the job name was included stay valid."""
+    return digest in (grant_key(name, policy, state, op, inputs),
+                      dev.digest([policy, state["binding"], op, inputs]))
 
 
 def consume(journal, op, expected, given):
@@ -249,7 +256,7 @@ class Development(TrelloDrill):
     def execute(self, op, approval, queue=False):
         require(not queue or (op == "implement" and not approval), "Queue is preview only")
         self.approved = self.inputs(op, queue)
-        key = grant_key(self.p, self.s, op, self.approved)
+        key = grant_key(self.name, self.p, self.s, op, self.approved)
         if not approval:
             print(json.dumps(dict(operation=op, digest=key, expires=self.p["expires"], workers=self.workers,
                                   independence=worker_roles.independence(*self.workers), verification=dev.project_kind(self.p), inputs=self.approved),
@@ -281,7 +288,7 @@ def main():
                 if plan["status"] != "waiting":
                     break
                 data = shift.inputs("implement", True)
-                require(grant_key(shift.p, shift.s, "implement", data) == args.approve, "Scope changed")
+                require(grant_key(shift.name, shift.p, shift.s, "implement", data) == args.approve, "Scope changed")
                 board_monitor.wait(stop, 30)
         shift.execute(args.operation, args.approve, args.queue)
 

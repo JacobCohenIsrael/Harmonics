@@ -154,6 +154,7 @@ class MonitorTests(TestCase):
     def setUp(self):
         self.m = m = object.__new__(monitor.Monitor)
         m.key, m.armed, m.waiver = "key", True, True
+        m.name = "fixture"
         m.p = dict(claude=dict(model="model-a",effort="low"))
         m.receipt = dict(head="a"*40)
         m.note = dict(author="tester")

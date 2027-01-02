@@ -139,6 +139,7 @@ class WorkerTest(TestCase):
 
 class IsolationTest(TestCase):
     @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "dummy", "ANTHROPIC_API_KEY": "dummy", "TRELLO_TOKEN": "dummy"})
+    @mock.patch("worker_cli.no_global_instructions", mock.Mock())
     @mock.patch("worker_cli.shutil.which", side_effect=lambda name: name)
     @mock.patch("worker_cli.subprocess.run")
     def test_no_shell_no_keys_and_separate_empty_directories(self, run, _which):
@@ -147,7 +148,9 @@ class IsolationTest(TestCase):
             clock.invoke(index, "fixture", 10)
         codex_call, claude_call = run.call_args_list
         self.assertIn("read-only", codex_call.args[0])
-        self.assertIn("shell_tool", codex_call.args[0])
+        for option in ("shell_tool", "view_image", "agents.enabled=false", "skills.include_instructions=false",
+                       'features.code_mode.excluded_tool_namespaces=["functions"]'):
+            self.assertIn(option, codex_call.args[0])
         self.assertIn("--no-session-persistence", claude_call.args[0])
         self.assertEqual(claude_call.args[0][claude_call.args[0].index("--tools")+1], "")
         self.assertNotEqual(codex_call.kwargs["cwd"], claude_call.kwargs["cwd"])

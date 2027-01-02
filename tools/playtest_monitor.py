@@ -230,7 +230,7 @@ class Monitor(Acceptance):
                                list_id=self.info["list_id"], human=self.info["human"],
                                editor=verdict["editor"], device=verdict["device"])
         preview = self.verdict(args)
-        args.approve = grant_key(self.p,self.s,"accept",preview)
+        args.approve = grant_key(self.name, self.p, self.s,"accept",preview)
         self.accept(args)
 
     def acknowledge(self, card, decision):

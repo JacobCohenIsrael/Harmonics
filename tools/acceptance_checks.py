@@ -17,11 +17,17 @@ TROUBLE = (r"\b(crash\w*|fro[oz]e\w*|freez\w*|hang(?:s|ing)?|hung|brok\w+|breaks
 HEDGE = (r"[\"“”«»]|^\s*>|\b(or|either|neither|nor|none|nothing|nobody|nowhere|zero|only|should|would|could|might|may|must|"
          r"supposed|supposedly|maybe|perhaps|probably|possibly|apparently|allegedly|once|when|until|unclear|unsure|"
          r"sa(?:ys?|id)|wrote|writes|told|tells|claim\w*|according|heard|think|guess|hope\w*|assum\w*)\b")
+# Somebody else's words, or a mention of them, never approve a revision.
+REPORTED = r"\"|\b(sa(?:ys?|id)|wrote|writes|told|tells|claim\w*|according|heard)\b"
+QUOTED = r"^[ \t]*>.*$|“[^”]*(?:”|\Z)|«[^»]*(?:»|\Z)|\"[^\"]*(?:\"|\Z)|(?<!\w)'(?=\w)(?:[^']|\b'\b)*'(?!\w)"
 SENTENCE = r"[.!?;]+(?=\s|$)|\n+"
 PART = r",|&|/|\s[-–—]\s|\b(?:and|but|plus|with|while|whereas|then)\b"
 # A pass counts only when every other word around it is listed here. Anything else stays pending.
 LINK = set("the a an both all each on in for at my our of me us these this that test tests testing playtest playtests "
            "playtesting check checks".split())
+SAME = set("the a an on in as too also well".split())
+# A bare name can share a later verdict. "Editor testing" can also mean that it is still going on.
+BARE = LINK - {"testing", "playtesting"}
 FILLER = LINK | set("every everything everywhere i we i've we've it it's they is are was were has have had hereby tested tried "
                     "played checked ran run runs result results too also as well really very fully completely perfectly "
                     "now today still again yes here using gets just new latest current revision version build app game "
@@ -31,7 +37,17 @@ FILLER = LINK | set("every everything everywhere i we i've we've it it's they is
 def plain_text(text):
     """Use one kind of apostrophe and drop phrases that only confirm a clean result."""
     return re.sub(r"\b(?:no|zero|without(?: any)?) (?:issues|problems|clipping|overlap|bugs|crashes|errors)\b", "",
-                  text.replace("’", "'"), flags=re.I)
+                  text.replace("’", "'").replace("‘", "'"), flags=re.I)
+
+
+def sentences(text):
+    """Split a comment. A whole quotation stays one quoted word, however many sentences it holds."""
+    return re.split(SENTENCE, re.sub(QUOTED, '"quoted"', plain_text(text), flags=re.M))
+
+
+def approved(text):
+    """True when the writer approves in their own words."""
+    return any(re.search(APPROVE, s, re.I) and not re.search(REPORTED, s, re.I) for s in sentences(text))
 
 
 class AcceptanceChecks:
@@ -57,26 +73,49 @@ class AcceptanceChecks:
         return any(re.search(self.unsafe, m, re.I) or re.search(TROUBLE, re.sub(self.name_pattern(), " ", m, flags=re.I), re.I)
                    for m in cleaned)
 
-    def given(self, sentence, verdict):
-        """The checks that this sentence gives this verdict."""
-        if re.search(HEDGE, sentence, re.I):
-            return set()
-        # Protect names first. One can contain a word that separates parts.
+    def marked(self, sentence):
+        """Protect names first. One can contain a word that separates parts."""
         found = []
         def mark(match):
             found.append(self.owner[match[1].lower()])
             return f"\0{len(found) - 1}\0"
-        labels = {row["id"]: {*re.findall(r"[\w']+", row["label"].lower()), *row.get("also", [])} for row in self.rows}
+        return re.sub(self.name_pattern(), mark, sentence, flags=re.I), found
+
+    def labels(self):
+        return {row["id"]: {*re.findall(r"[\w']+", row["label"].lower()), *row.get("also", [])} for row in self.rows}
+
+    def waived(self, sentence):
+        """The checks waived by a direct statement: "I waive X", "we waive X" or "skip X". Nothing else waives."""
+        text, found = self.marked(sentence)
+        label = "|".join(map(re.escape, sorted(set().union(*self.labels().values()), key=len, reverse=True)))
+        name = rf"(?:(?:{label})\s+)*\0\d+\0(?:\s+(?:{label}|(?:play)?tests?|(?:play)?testing|checks?))*"
+        clause = (r"(?:^|,|\band\b)\s*(?:(?:I|we)\s+(?:hereby\s+)?(?:waive|waiver|skip)|(?:please\s+)?(?:waive|skip))\s+"
+                  rf"(?:(?:both|all|the|my|our|testing|on|in)\s+)*({name}(?:\s*(?:,\s*and\b|,|&|\band\b)?\s*(?:the\s+)?{name})*)"
+                  r"(?:\s+for\s+this\s+\w+)?\s*(?=$|,|\band\b)")
+        given = {found[int(i)] for match in re.finditer(clause, text, re.I) for i in re.findall("\0(\\d+)\0", match[1])}
+        # The rest of the sentence can only hold plain results, never a condition or a plan.
+        rest = re.sub("\0\\d+\0", " ", re.sub(clause, " ", text, flags=re.I))
+        words = set(re.findall(r"[\w']+", re.sub(PASS, " ", rest, flags=re.I).lower()))
+        return given if words <= FILLER.union({"and"}, *self.labels().values()) else set()
+
+    def given(self, sentence, verdict):
+        """The checks that this sentence gives this verdict."""
+        if re.search(HEDGE, sentence, re.I):
+            return set()
+        if verdict != PASS:
+            return self.waived(sentence)
+        text, found = self.marked(sentence)
+        labels = self.labels()
         # Checks waiting for a verdict. Only bare names can share the verdict of a later name.
         waiting, bare, given, verb_first = set(), set(), set(), False
-        for part in re.split(PART, re.sub(self.name_pattern(), mark, sentence, flags=re.I), flags=re.I):
+        for part in re.split(PART, text, flags=re.I):
             ids = {found[int(i)] for i in re.findall("\0(\\d+)\0", part)}
             said = re.search(verdict, part, re.I)
             words = set(re.findall(r"[\w']+", re.sub("\0\\d+\0", " ", re.sub(verdict, " ", part, flags=re.I)).lower()))
             words -= set().union(*(labels[i] for i in ids))
-            # A waiver often comes with its reason. A pass has to stand on its own.
-            plain = words <= FILLER
-            clear = len(ids) == 1 and (plain or verdict != PASS)
+            # "Editor in testing" has no result yet.
+            plain = words <= FILLER and not re.search("\0" + r"\s+(?:in|under)\s+(?:play)?test(?:s|ing)?\b", part, re.I)
+            clear = len(ids) == 1 and plain
             if said and not ids:
                 # Approving the revision is not a result for the checks named before it.
                 if plain and not re.fullmatch(APPROVE, said[0], re.I):
@@ -88,11 +127,11 @@ class AcceptanceChecks:
                     given |= ids if verb_first else ids | bare
                 waiting, bare = set(), set()
             elif ids and plain and len(ids) == 1:
-                if verb_first and words <= LINK or given and words & {"too", "also", "well"}:
+                if verb_first and words <= BARE or given and words <= SAME and words & {"too", "also", "well"}:
                     given |= ids
                 else:
                     waiting |= ids
-                    bare |= ids if words <= LINK else set()
+                    bare |= ids if words <= BARE else set()
                     verb_first = False
             elif ids or not plain:
                 waiting, bare, verb_first = set(), set(), False
@@ -104,7 +143,7 @@ class AcceptanceChecks:
         Checks can share a verdict ("Editor and Android both passed"). A check never borrows the verdict
         of another one ("Browser passed, CLI untested").
         """
-        return any(check in self.given(sentence, verdict) for sentence in re.split(SENTENCE, plain_text(text)))
+        return any(check in self.given(sentence, verdict) for sentence in sentences(text))
 
     def doubted(self, check, messages):
         """True when the comments suggest that this check ran on something else, such as an emulator."""
@@ -114,7 +153,7 @@ class AcceptanceChecks:
             for sentence in (s for m in messages for s in re.split(SENTENCE, plain_text(m))):
                 if not re.search(r"\b" + re.escape(word) + r"\b", sentence, re.I):
                     continue
-                inside = re.search(r"\b(?:on|in|with|using|via|through|inside)\s+(?:\w+\s+)?" + re.escape(word) + r"\b", sentence, re.I)
+                inside = re.search(r"\b(?:on|in|with|using|via|through|inside)\s+(?:(?!and\b)\w+\s+){0,3}" + re.escape(word) + r"\b", sentence, re.I)
                 if inside or not any(owner in self.given(sentence, v) for v in (PASS, WAIVE)):
                     return True
         return False

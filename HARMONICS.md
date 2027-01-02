@@ -186,7 +186,14 @@ passed, terminal untested" only the first one passes. Uncertain, conditional,
 quoted or reported wording, such as "should pass" or "Sam says it passed", stays
 pending and the monitor asks again. A waiver has to be a direct statement: "I waive
 the terminal", "we waive the terminal" or "skip the terminal", with "for this
-revision" if you like. Any other wording about a waiver stays pending. The dashboard, feedback monitor and acceptance command
+revision" if you like. Any other wording about a waiver stays pending.
+
+Results and approvals are read in English only. A comment with words in another
+script, such as Hebrew, or with a mark like ❌ gives none, and holds the ones given
+before it, because it could limit them. The monitor asks again. State the approval
+and every result in English after that comment.
+
+The dashboard, feedback monitor and acceptance command
 all use this list. A job without it is refused, except
 [Unity jobs](#unity-integration-optional), which keep their original two checks.
 

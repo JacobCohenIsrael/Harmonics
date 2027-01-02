@@ -1,5 +1,6 @@
 """The checks a person must pass or waive before acceptance. Configured in the private job, never on the board."""
 import re
+import unicodedata
 
 from board_connections import require
 
@@ -33,10 +34,32 @@ FILLER = LINK | set("every everything everywhere i we i've we've it it's they is
                     "played checked ran run runs result results too also as well really very fully completely perfectly "
                     "now today still again yes here using gets just new latest current revision version build app game "
                     "windows mac macos linux ubuntu chrome firefox safari edge laptop".split())
+# A statement that stops at one of these words goes on after the full stop: "I wouldn't... / skip Android."
+OPEN = (r"(?:\w+n't|\b(?:not|never|cannot|would|could|should|might|may|must|will|can|to|if|unless|only|when|once|until|"
+        r"because|and|or|but|rather|better))\W*$")
+# Marks that turn a result around without a word.
+NEGATIVE = set("❌✖✗✘👎🚫⛔⚠")
+PUNCTUATION = set(",&.!:;()/-–—")
+
+
+def readable(text):
+    """False when a comment holds words that these rules cannot read, such as Hebrew. They could be a condition."""
+    return not any(c in NEGATIVE or c > "\x7f" and c.isalpha() and not unicodedata.name(c, "").startswith("LATIN")
+                   for c in text)
+
+
+def usable(messages):
+    """The comments that can give a result or an approval: those after the last one that cannot be read.
+
+    That one can limit what came before it. The tester can still state everything again afterwards.
+    """
+    last = max((i for i, m in enumerate(messages) if not readable(m)), default=-1)
+    return messages[last + 1:]
 
 
 def plain_text(text):
-    """Use one kind of apostrophe and drop phrases that only confirm a clean result."""
+    """Use one kind of apostrophe, space and line end, and drop phrases that only confirm a clean result."""
+    text = re.sub(r"[^\S\n]+|\0", " ", re.sub(r"\r\n?", "\n", text))
     return re.sub(r"\b(?:no|zero|without(?: any)?) (?:issues|problems|clipping|overlap|bugs|crashes|errors)\b", "",
                   text.replace("’", "'").replace("‘", "'"), flags=re.I)
 
@@ -94,7 +117,7 @@ class AcceptanceChecks:
         words = [w.lower() for w in re.findall("\0\\d+\0|[\\w']+|[^\\w ]", text)]
         labels = set().union(*self.labels().values())
         ends = (None, ",", "&", "and", "\n")
-        given, rest, at = set(), [], 0
+        given, before, after_it, at = set(), [], [], 0
 
         def word(i):
             return words[i] if i < len(words) else None
@@ -109,8 +132,13 @@ class AcceptanceChecks:
                         return None, i  # Two checks need a separator between them.
                     owner = name
                 i += 1
-            if [word(i), word(i+1), word(i+2)] == ["for", "this", "revision"]:
-                i += 3
+            limit = i
+            while word(limit) == "\n":
+                limit += 1
+            if word(limit) == "for":  # Also on the next line. Any other limit is a condition.
+                if words[limit:limit+3] != ["for", "this", "revision"]:
+                    return None, i
+                i = limit + 3
             return (owner if word(i) in ends else None), i
 
         while at < len(words):
@@ -135,11 +163,28 @@ class AcceptanceChecks:
             if listed:
                 given, at = given | listed, after
             else:
-                rest.append(words[at])
+                (after_it if given else before).append(words[at])
                 at += 1
-        # The rest can only hold plain results, never a condition or a plan.
-        plain = re.findall(r"[a-z'][\w']*", re.sub(PASS, " ", " ".join(w for w in rest if w[0] != "\0")))
-        return given if set(plain) <= FILLER | labels | {"and"} else set()
+
+        def leftover(part):
+            """What remains of this part without names and plain results."""
+            text = " ".join(w for w in part if w[0] != "\0" and w != "\n")
+            return re.sub(PASS + "|" + APPROVE, " ", text).split()
+
+        # The rest can only hold plain results, never a condition or a plan. Every word, number and sign must be known.
+        if not set(leftover(before + after_it)) <= FILLER | labels | PUNCTUATION | {"and"}:
+            return set()
+        # Words after the waiver need a result of their own. Otherwise they can limit it: "I waive Android / for today".
+        part = []
+        for w in after_it + ["\n"]:
+            if w not in ends:
+                part.append(w)
+                continue
+            said = " ".join(part)
+            if re.search(r"\w", said) and not re.search("\0|" + PASS + "|" + APPROVE, said):
+                return set()
+            part = []
+        return given
 
     def given(self, sentence, verdict):
         """The checks that this sentence gives this verdict."""
@@ -186,8 +231,12 @@ class AcceptanceChecks:
         Checks can share a verdict ("Editor and Android both passed"). A check never borrows the verdict
         of another one ("Browser passed, CLI untested").
         """
-        # A line break does not end a statement about a waiver. The next line can limit it.
-        return any(check in self.given(sentence, verdict) for sentence in sentences(text, lines=verdict == PASS))
+        if verdict == PASS:
+            return any(check in self.given(sentence, verdict) for sentence in sentences(text))
+        # Neither a line break nor an ellipsis ends a statement about a waiver. What follows can limit it.
+        found = [s for s in sentences(re.sub(r"\.{2,}", "…", text), lines=False) if s.strip()]
+        return any(check in self.given(sentence, verdict) and not (i and re.search(OPEN, found[i-1], re.I))
+                   for i, sentence in enumerate(found))
 
     def doubted(self, check, messages):
         """True when the comments suggest that this check ran on something else, such as an emulator."""

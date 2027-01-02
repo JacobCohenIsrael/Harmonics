@@ -2,7 +2,7 @@
 import json
 import re
 
-from acceptance_checks import APPROVE, NOUNS, PASS, RESULTS, WAIVE, approved
+from acceptance_checks import APPROVE, NOUNS, PASS, RESULTS, WAIVE, approved, usable
 import worker_cli
 from board_connections import require
 
@@ -37,9 +37,10 @@ def waiver_evidence(quote, messages, checks):
         return True
     # Accept a first-person verb typo, never a bare noun or a quoted fragment.
     names = {word for row in checks.rows for w in row["words"] + row.get("also", []) for word in re.split("[ -]", w)}
+    names |= set().union(*checks.labels().values())
     allowed = names | NOUNS | {"both", "all", "the", "and", "for", "this", "revision", "on", ""}
     found = [re.fullmatch(r"(?:I|we)\s+(?:hereby\s+)?waiver\s(.*)", text.strip(), re.I | re.S)
-             for text in messages if quote == text.strip()]
+             for text in messages if quote.strip() == text.strip()]
     return any(m and set(re.split(r"[\s,&-]+", re.sub(r"[.!]$", "", m[1]).lower())) <= allowed for m in found)
 
 
@@ -59,7 +60,7 @@ def decide(answer, messages, can_waive, checks):
             continue
         quote = answer[field+"_quote"]
         # Check the *whole* source comment, not just a model-selected substring.
-        sources = [m for m in messages if quote and quote in m]
+        sources = [m for m in usable(messages) if quote and quote in m]
         if not sources or not re.search(pattern,quote,re.I):
             continue
         verdict = PASS
@@ -74,7 +75,7 @@ def decide(answer, messages, can_waive, checks):
     if intent in ("changes","separate","unclear"):
         return dict(checks.pack(found), intent=intent)
     evidence = answer["approval"]
-    if intent == "approve" and not (evidence and any(evidence in m and approved(m) for m in messages)
+    if intent == "approve" and not (evidence and any(evidence in m and approved(m) for m in usable(messages))
                                     and re.search(APPROVE,evidence,re.I)):
         intent = "positive"
     if checks.unclear(messages):
@@ -84,14 +85,15 @@ def decide(answer, messages, can_waive, checks):
 
 def supported(decision, messages, checks):
     """Check a saved approval against its comments again, with the rules in force now."""
+    usable_ones = usable(messages)
     def said(check, result):
         if checks.doubted(check,messages):
             return False
         if result == "passed":
-            return any(checks.stated(m,check,PASS) for m in messages)
+            return any(checks.stated(m,check,PASS) for m in usable_ones)
         return any(waiver_evidence(m,messages,checks) and
-                   checks.stated(m,check,WAIVE if re.search(WAIVE,m,re.I) else r"\bwaiver\b") for m in messages)
-    return (decision["intent"] == "approve" and not checks.unclear(messages) and any(map(approved,messages))
+                   checks.stated(m,check,WAIVE if re.search(WAIVE,m,re.I) else r"\bwaiver\b") for m in usable_ones)
+    return (decision["intent"] == "approve" and not checks.unclear(messages) and any(map(approved,usable_ones))
             and all(said(check,result) for check, result in checks.complete(decision).items()))
 
 

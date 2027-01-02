@@ -7,23 +7,32 @@ defmodule SymphonyElixir.StageFlow do
   @spec plan(map() | nil, [map()]) :: map() | nil
   def plan(nil, _issues), do: nil
 
-  def plan(
-        %{
-          "ticket" => ticket,
-          "sample" => sample,
-          "queue" => queue,
-          "trigger" => trigger,
-          "steps" => steps,
-          "gate" => gate,
-          "receipts" => receipts,
-          "halted" => halted
-        } = input,
-        issues
-      )
-      when is_list(steps) and length(steps) in 1..8 and is_list(receipts) and is_boolean(halted) do
+  def plan(%{"ticket" => ticket, "sample" => sample} = input, issues) do
+    if label?(ticket) and label?(sample) do
+      input |> build_plan(issues) |> Map.merge(%{ticket: ticket, sample: sample})
+    else
+      %{status: "blocked"}
+    end
+  end
+
+  def plan(_, _), do: %{status: "blocked"}
+
+  defp build_plan(
+         %{
+           "ticket" => ticket,
+           "queue" => queue,
+           "trigger" => trigger,
+           "steps" => steps,
+           "gate" => gate,
+           "receipts" => receipts,
+           "halted" => halted
+         } = input,
+         issues
+       )
+       when is_list(steps) and length(steps) in 1..8 and is_list(receipts) and is_boolean(halted) do
     with true <- Enum.all?(steps, &valid_step?/1),
          stages = [trigger | Enum.map(steps, & &1["stage"])] ++ [gate],
-         true <- valid_route?([queue | stages], receipts, [ticket, sample]),
+         true <- valid_route?([queue | stages], receipts),
          {:ok, reports} <- reports(Map.get(input, "reports", :simulation), steps, length(receipts)),
          [%{state: current}] <- Enum.filter(issues, &(&1.identifier == ticket)) do
       index = length(receipts)
@@ -32,8 +41,6 @@ defmodule SymphonyElixir.StageFlow do
       {status, target} = decide(halted, current, queue, stages, index, reports)
 
       %{
-        ticket: ticket,
-        sample: sample,
         status: status,
         current: current,
         target: target,
@@ -48,13 +55,13 @@ defmodule SymphonyElixir.StageFlow do
     end
   end
 
-  def plan(_, _), do: %{status: "blocked"}
+  defp build_plan(_, _), do: %{status: "blocked"}
 
   defp valid_step?(%{"stage" => _, "worker" => worker}), do: label?(worker)
   defp valid_step?(_), do: false
 
-  defp valid_route?(names, receipts, ids) do
-    Enum.all?(names ++ ids, &label?/1) and Enum.uniq(names) == names and
+  defp valid_route?(names, receipts) do
+    Enum.all?(names, &label?/1) and Enum.uniq(names) == names and
       length(receipts) <= length(names) - 2 and Enum.all?(receipts, &timestamp?/1)
   end
 

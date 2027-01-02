@@ -66,6 +66,7 @@ class FeedbackDrill(TrelloDrill):
                 (p["since"] == "entry" or
                  instant(self.flow.events[-1]["requested"]) <= instant(p["since"]) <= instant(p["issued"])),
                 "Invalid feedback window")
+        self.poster = reader.identity()
         self.destination = p["destination"]
         self.gate = self.route["gate"]
         self.j = Journal(project.HOME / "runs" / (p["card"] + "-feedback.json"), p)
@@ -110,17 +111,18 @@ class FeedbackDrill(TrelloDrill):
 
     def flush(self):
         box = self.s["outbox"]
+        require(box.get("poster", self.poster) == self.poster, "Feedback posting account changed")
         card, items = self.read_feedback()
         # Reconcile an uncertain post by exact text and author. Never resend a pending write.
         def find():
             return next((c for c in card["comments"] if (c.get("author") or {}).get("id") ==
-                         self.permission["author"] and c["text"] == box["text"]), None)
+                         self.poster and c["text"] == box["text"]), None)
         ack = find()
         if not ack:
             require(not box["sent"], "Comment delivery uncertain. Inspect the card.")
             if self.s["phase"] in ("revise", "approve"):
                 self.check_verdict(items)
-            box["sent"] = True
+            box.update(sent=True, poster=self.poster)
             self.j.save()
             self.post(box["text"])
             card, items = self.read_feedback()

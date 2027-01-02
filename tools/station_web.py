@@ -19,6 +19,7 @@ class Panel:
         self.images = {}
         self.answer = None
         self.stop = threading.Event()
+        self.revoked = threading.Event()
         self.deadline = None
 
     def update(self, **fields):
@@ -38,7 +39,8 @@ class Panel:
             return json.dumps(self.data, ensure_ascii=False).encode()
 
     def check(self):
-        require(not self.stop.is_set(), "Stopped by operator")
+        require(not self.revoked.is_set(), "Stopped by operator")
+        require(not self.stop.is_set(), "Station shutting down")
         require(self.deadline is None or time.time() < self.deadline, "Shift expired")
 
     def ask(self, title, action, detail, binding, kind="normal", *, refresh=None):
@@ -61,13 +63,15 @@ class Panel:
 
     def decide(self, req):
         with self.cv:
-            self.check()
             require(isinstance(req, dict) and self.data["mode"] in ("working", "waiting"), "Inactive")
+            # An in-flight Stop can still revoke an active shift as the server shuts down.
             if req == {"stop": True}:
+                self.revoked.set()
                 self.stop.set()
                 self.data.update(mode="stopping", gate=None)
                 self.cv.notify_all()
                 return
+            self.check()
             gate = self.data["gate"]
             require(gate and self.data["mode"] == "waiting" and self.answer is None and
                     req.get("nonce") == gate["nonce"] and req.get("binding") == gate["binding"],

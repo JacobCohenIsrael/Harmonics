@@ -629,7 +629,15 @@ It reads the approval again before recording a single merge attempt. A
 dismissal, later comment review, changed revision, stale review or incomplete
 review history (100 or more reviews) blocks automatic merging. The local
 journal stores the review ID, reviewer ID, commit and submission time.
-The card moves to Done only after the merge is verified on the release branch.
+The monitor rechecks the ticket and release tip just before recording the
+merge attempt. If it detects new tester feedback or release drift, it saves
+a persistent hold and keeps watching for a manual merge across restarts.
+GitHub pins the PR head only. Changes after the final reads can still race
+with the merge request.
+Review the new feedback or release changes before merging manually. To
+restart a held watch, use the plain `--preview` and `--watch DIGEST` commands
+without `--github-review`. The card moves to Done only after the merge is
+verified on the release branch.
 
 ### Automatic draft delivery
 

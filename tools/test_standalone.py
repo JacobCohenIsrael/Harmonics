@@ -109,7 +109,11 @@ class DashboardTests(TestCase):
     def test_expiry_and_stop(self):
         p=Panel({})
         p.data["mode"]="working"
+        p.stop.set()
+        with self.assertRaisesRegex(ReadError, "shutting down"):
+            p.decide({"open_editor":True})
         p.decide({"stop":True})
+        self.assertTrue(p.revoked.is_set())
         with self.assertRaises(ReadError):
             p.check()
         p=Panel({})
@@ -119,6 +123,25 @@ class DashboardTests(TestCase):
 
 
 class StationTests(TestCase):
+    def test_only_operator_stop_revokes_an_existing_shift(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(project, "HOME", home))
+        self.enterContext(mock.patch("standalone.traceback.print_tb"))
+        (home/"development").mkdir()
+        for explicit, mode in [(False, "interrupted"), (True, "stopped")]:
+            ui = Panel({})
+            name = mode
+            expiry = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+            (home/"development"/(name+".json")).write_text(json.dumps({"expires": expiry}))
+            if explicit:
+                ui.update(mode="working")
+                ui.decide({"stop": True})
+            else:
+                ui.stop.set()
+            operate(name, {"job": {}}, ui)
+            self.assertEqual(ui.data["mode"], mode)
+            self.assertEqual((home/"evidence"/name/"revoked").exists(), explicit)
+
     def test_real_http_shift_and_local_git(self):
         self.exercise(False)
 

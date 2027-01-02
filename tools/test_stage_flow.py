@@ -26,6 +26,17 @@ class HandoffTest(TestCase):
         plan = dict(sample, status="move", current=source, target=target, actor=actor)
         self.flow.apply(sample, plan, lambda _: None, self.send)
 
+    def test_matching_block_is_terminal_instead_of_a_poll_timeout(self):
+        sample = self.flow.observe("test", "Selected")
+        with mock.patch("trello_drill.http.client.HTTPConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"counts": {"running": 0},
+                                                     "board": {"flow": dict(sample, status="blocked")}})
+            with self.assertRaisesRegex(ReadError, "Coordinator blocked"):
+                drill.decision_for(sample, self.home/"stop")
+            connect.assert_called_once()
+
     def test_restart_after_lost_response_never_resends_and_holds_for_a_person(self):
         self.send.side_effect = TimeoutError()
         self.move("Selected", "Draft", "Coordinator")

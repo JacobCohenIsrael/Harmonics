@@ -12,7 +12,7 @@ from board_connections import ReadError, TemporaryReadError, require
 import development as dev
 import github_review
 import project
-from review_ready import AcceptedHandoff
+from review_ready import AcceptedHandoff, FeedbackChanged
 from stage_flow import Journal, utc
 from trello_drill import TrelloDrill
 
@@ -72,6 +72,10 @@ def ready_for_merge(scope, pr, branch, view, repo, allow_empty):
             return False
     return (pr["mergeable"] is True and pr["mergeable_state"] == "clean" and
             view["mergeable"] == "MERGEABLE" and view["mergeStateStatus"] == "CLEAN")
+
+
+class ReleaseChanged(ReadError):
+    """The tip bound to the native review is no longer current."""
 
 
 class MergeMonitor(AcceptedHandoff):
@@ -151,6 +155,9 @@ class MergeMonitor(AcceptedHandoff):
         require(merge or current != "Done", "Card in Done without verified merge")
         base = sha(self.target()["commit"]["sha"])
         permit = dev.digest(["normal-merge-v1",self.key,base,allow_empty])
+        if self.record.get("hold"):
+            return dict(self.bound, watch=self.key, stage=current, merge=merge, base=base,
+                        hold=self.record["hold"], approval=None, observe_only=True)
         if use_review:
             key = self.review_key(allow_empty)
             require(not merge and base == self.release, "Expected the accepted release tip")
@@ -173,14 +180,20 @@ class MergeMonitor(AcceptedHandoff):
         live = self.pr.api(self.path)
         branch = self.target()
         base = sha(branch["commit"]["sha"])
+        if review and base != self.release:
+            raise ReleaseChanged("Release tip changed after acceptance")
         require(permit == dev.digest(["normal-merge-v1",self.key,base,allow_empty]),
                 "Approved release revision or policy changed")
         if not ready_for_merge(self.bound,live,branch,view,repo,allow_empty):
             return
         if review:
             github_review.verify_author(self.rule, live)
-            require(base == self.release and self.read_approval() == review,
-                    "Release or human approval changed before the merge")
+            if self.read_approval() != review:
+                return
+        # Fetching checks and reviews can take long enough for a new comment or push.
+        self.check_card()
+        if sha(self.target()["commit"]["sha"]) != base:
+            raise ReleaseChanged("Release tip changed during merge checks")
         self.allowed()
         self.record["merge_attempt"] = dict(approved=permit,base=base,head=self.bound["head"],
                                             requested=utc(),checks=len(view["statusCheckRollup"]),
@@ -223,7 +236,7 @@ class MergeMonitor(AcceptedHandoff):
             return
         self.allowed()
         merge = check_pr(self.bound,self.pr.api(self.path))
-        if not merge and not self.record.get("merge_attempt"):
+        if not merge and not self.record.get("merge_attempt") and not self.record.get("hold"):
             review = None
             if getattr(self, "use_review", False):
                 require(permit is None, "Cannot combine review and local merge authorization")
@@ -231,13 +244,20 @@ class MergeMonitor(AcceptedHandoff):
                 if review:
                     permit = dev.digest(["normal-merge-v1", self.key, self.release, allow_empty])
             if permit:
-                self.attempt(permit,allow_empty,review)
+                try:
+                    self.attempt(permit,allow_empty,review)
+                except (ReleaseChanged, FeedbackChanged) as error:
+                    # Persist the hold even if the branch or comments later revert.
+                    self.record["hold"] = dict(at=utc(), reason=str(error))
+                    self.log.save()
+                    print(utc(), error, "Observing for a manual merge only.", flush=True)
                 merge = check_pr(self.bound,self.pr.api(self.path))
         if merge:
             self.finish(merge)
         else:
             require(not self.record["pending"],"Previously verified merge no longer visible")
-            self.record.update(checked=utc(),status="waiting for merge")
+            status = "waiting for manual merge" if self.record.get("hold") else "waiting for merge"
+            self.record.update(checked=utc(), status=status)
             self.log.save()
 
     def watch(self,key,permit,allow_empty, use_review=False):

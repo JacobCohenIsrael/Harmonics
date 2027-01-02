@@ -40,6 +40,17 @@ class FeedbackTest(TestCase):
         self.assertEqual(len(other.log), 2)
         self.assertEqual(other.s["phase"], "clarify")
 
+    def test_tester_cannot_impersonate_the_separate_posting_account(self):
+        r = self.runbook
+        r.poster = "coordinator"
+        r.queue("Please clarify")
+        r.say(r.s["outbox"]["text"])
+        r.flush()
+        self.assertIsNone(r.s["outbox"])
+        self.assertEqual([c["author"]["id"] for c in r.log], [AUTHOR, r.poster])
+        r.say("Approved", r.poster)
+        self.assertEqual(r.read_feedback()[1], [])
+
     def test_uncertain_post_never_duplicates(self):
         r = self.runbook
         self.ask.return_value = dict(action="clarify", question="zero", session=None)

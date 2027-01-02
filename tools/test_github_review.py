@@ -12,6 +12,8 @@ from board_connections import ReadError
 import github_app as app
 import github_review as gate
 from pilot_pr import Draft
+from review_ready import AcceptedHandoff, FeedbackChanged
+import development as dev
 from playtest_monitor import follow_key
 import test_merge_monitor
 
@@ -87,13 +89,64 @@ class NativeReview(TestCase):
             self.job.tick()
         self.assertFalse(self.sent)
 
-    def test_revocation_during_checks_and_branch_drift(self):
-        with mock.patch.object(self.job,"read_approval",side_effect=[dict(review_id=732),None]), self.assertRaises(ReadError):
-            self.job.tick()
-        self.fixture.branch["commit"]["sha"] = "d"*40
-        with self.assertRaises(ReadError):
+    def test_revocation_during_checks_never_writes(self):
+        with mock.patch.object(self.job,"read_approval",side_effect=[dict(review_id=732),None]):
             self.job.tick()
         self.assertFalse(self.sent)
+        self.assertNotIn("merge_attempt", self.job.record)
+
+    def assert_manual_merge_only(self):
+        self.job.tick()
+        self.assertEqual(self.job.record["status"], "waiting for manual merge")
+        self.job.check_card.side_effect = None
+        self.fixture.branch["commit"]["sha"] = "b"*40
+        self.job.tick()
+        self.assertTrue(self.job.preview(False)["observe_only"])
+        self.assertFalse(self.sent)
+        self.job.move.assert_not_called()
+        self.fixture.merged()
+        self.job.board_stage.side_effect = ["Ready to Merge", "Done"]
+        self.job.tick()
+        self.job.tick()
+        self.job.move.assert_called_once_with("Done")
+
+    def test_release_drift_preserves_manual_merge_monitoring(self):
+        self.fixture.branch["commit"]["sha"] = "d"*40
+        self.assert_manual_merge_only()
+
+    def test_changed_feedback_preserves_manual_merge_monitoring(self):
+        self.job.check_card.side_effect = [None, FeedbackChanged("New tester comment")]
+        self.assert_manual_merge_only()
+
+    def test_release_drift_during_checks_preserves_monitoring(self):
+        self.job.target.side_effect = [self.fixture.branch, dict(commit=dict(sha="c"*40))]
+        self.job.tick()
+        self.job.target.side_effect = None
+        self.assert_manual_merge_only()
+
+    def test_real_accepted_digest_distinguishes_new_comments_from_receipt_changes(self):
+        m = self.job
+        m.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        m.info, m.p = dict(card_url="card"), {}
+        m.validate.return_value = dict(shortUrl="card")
+        m.s.update(delivery={}, reviewed={}, accepted="accepted")
+        items = [dict(id="first", text="Approved")]
+        key = dev.digest(["playtest-monitor-v1", m.info, m.p, {}, m.s["draft"], "anchor", {}, {}, False])
+        digest = dev.digest([key, items])
+        fields = dict(head=self.review["commit_id"], editor="passed", device="waived")
+        m.verdict.update(fields, entry={}, feedback=digest)
+        receipt = dict(accepted="accepted", anchor="anchor", decision=dict(fields, action="approve", digest=digest))
+        path = m.folder/"playtest-monitor.json"
+        path.write_text(json.dumps(receipt))
+        with mock.patch("review_ready.delivery.eligible", return_value=items):
+            AcceptedHandoff.check_card(m)
+            items.append(dict(id="second", text="Please wait"))
+            with self.assertRaises(FeedbackChanged):
+                AcceptedHandoff.check_card(m)
+            receipt["decision"]["digest"] = "invalid"
+            path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ReadError, "receipt changed"):
+                AcceptedHandoff.check_card(m)
 
     def test_check_failure_and_empty_check_policy(self):
         self.fixture.view["statusCheckRollup"] = [dict(state="FAILURE",context="ci")]

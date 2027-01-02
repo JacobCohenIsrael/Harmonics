@@ -26,7 +26,7 @@ function render(s){
   put("title",s.title);put("ticket",s.board+" ↗");el("ticket").href=s.card;put("name",s.station);
   put("repo",s.branch);expires=Date.parse(s.expires);tick();
   show("pr",!!s.pr);if(s.pr)el("pr").href=s.pr;
-  const labels={waiting:"Your decision",working:"Running",stopping:"Stopping",stopped:"Stopped",blocked:"Blocked",complete:"Complete",starting:"Connecting"};
+  const labels={waiting:"Your decision",working:"Running",stopping:"Stopping",stopped:"Stopped",interrupted:"Interrupted",blocked:"Blocked",complete:"Complete",starting:"Connecting"};
   el("beacon").className="badge "+s.mode;put("beacon",s.gate?.kind==="feedback"?"Awaiting tester":labels[s.mode]);
   show("stop",["waiting","working"].includes(s.mode));
   el("path").replaceChildren(...s.stages.map((label,i)=>{

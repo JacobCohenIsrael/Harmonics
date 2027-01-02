@@ -49,6 +49,16 @@ defmodule SymphonyElixir.StageFlowTest do
     end
   end
 
+  test "blocked plans retain only valid correlation fields even when feedback is rejected" do
+    issues = [%{identifier: "Test0001", state: "Selected"}]
+    blocked = %{status: "blocked", ticket: "Test0001", sample: "sample1"}
+    assert blocked == StageFlow.plan(@input, [])
+    assert blocked == StageFlow.plan(Map.delete(@input, "steps"), issues)
+    assert blocked == StageFlow.plan(Map.put(@input, "feedback", %{}), issues)
+    assert %{status: "blocked"} == StageFlow.plan(%{@input | "sample" => nil}, issues)
+    assert %{status: "blocked"} == StageFlow.plan(%{}, issues)
+  end
+
   test "live steps require a successful receipt from the assigned worker before moving" do
     report = %{
       "actor" => "Writer",

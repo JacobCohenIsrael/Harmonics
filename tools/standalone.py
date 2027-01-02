@@ -415,9 +415,7 @@ def operate(name, info, ui, resume_key=None, playtesting_key=None, renew_handoff
             with UnityHost(live.checkout.root, folder, ui.event, live.allowed) as live.host:
                 live.pipeline()
     except Exception as error:
-        if ui.stop.is_set() and profile.exists():
-            (folder/"revoked").touch()
-        state = "stopped" if ui.stop.is_set() else "blocked"
+        state = "stopped" if ui.revoked.is_set() else "interrupted" if ui.stop.is_set() else "blocked"
         msg = str(error) if isinstance(error, ReadError) else type(error).__name__
         if isinstance(error, subprocess.CalledProcessError):
             msg = Path(str(error.cmd[0])).name + " returned " + str(error.returncode)
@@ -425,6 +423,9 @@ def operate(name, info, ui, resume_key=None, playtesting_key=None, renew_handoff
         print(utc(), state, msg, flush=True)
         traceback.print_tb(error.__traceback__)
     finally:
+        # Only the explicit dashboard decision revokes a resumable profile.
+        if ui.revoked.is_set() and profile.exists():
+            (folder/"revoked").touch()
         dev.atomic(folder/"activity.json", ui.snapshot())
 
 

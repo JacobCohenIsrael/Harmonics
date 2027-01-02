@@ -17,6 +17,13 @@ from board_connections import (MAX_BYTES, Connection, ReadError, codex_apps, htt
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def identity():
+    with codex_apps("trello.trelloReadMember", "get_me") as read:
+        actor = read({})["id"]
+    require(re.fullmatch("ari:cloud:trello::user/[a-f0-9]{24}", actor), "Unknown Trello account")
+    return actor
+
+
 def trello_id(value, kind):
     match = re.fullmatch(r"ari:cloud:trello::" + kind + r"/workspace/([a-f0-9]{24})/([a-f0-9]{24})", value)
     require(match)

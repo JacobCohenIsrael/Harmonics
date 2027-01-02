@@ -81,6 +81,10 @@ def ensure_ready(job, verdict, *, release=None):
     print(utc(),"Ready for review confirmed",verdict["pr"],verdict["head"][:12],flush=True)
 
 
+class FeedbackChanged(ReadError):
+    """The accepted discussion no longer matches the tester's comments."""
+
+
 class AcceptedHandoff(Development):
     """Read a completed station receipt. No worker, acceptance, publication or Trello writes."""
 
@@ -120,14 +124,15 @@ class AcceptedHandoff(Development):
             decision = log["decision"]
             require(log["accepted"] == self.s["accepted"] and decision["action"] == "approve"
                     and not log.get("rework") and decision["digest"] == v["feedback"]
-                    and all(decision[k] == v[k] for k in ("head","editor","device"))
-                    and any(dev.digest([dev.digest(["playtest-monitor-v1", self.info,self.p,v["entry"],
-                                                    self.s["draft"],log["anchor"],note,self.s["reviewed"],waiver]),
-                                        items]) == v["feedback"] for waiver in (False,True)),
-                    "Accepted feedback changed or new feedback arrived")
+                    and all(decision[k] == v[k] for k in ("head","editor","device")),
+                    "Accepted feedback receipt changed")
+            matches = any(dev.digest([dev.digest(["playtest-monitor-v1", self.info,self.p,v["entry"],
+                                                  self.s["draft"],log["anchor"],note,self.s["reviewed"],waiver]),
+                                      items]) == v["feedback"] for waiver in (False,True))
         else:
-            require(items and [item["id"] for item in items] == self.s["feedback"]["ids"],
-                    "Check the local verdict against current feedback")
+            matches = items and [item["id"] for item in items] == self.s["feedback"]["ids"]
+        if not matches:
+            raise FeedbackChanged("Accepted feedback changed or new feedback arrived")
 
     def preview(self):
         from playtest_monitor import ensure_commit

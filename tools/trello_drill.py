@@ -52,6 +52,8 @@ def decision_for(sample, stop):
                 flow = (state.get("board") or {}).get("flow")
                 if flow and flow.get("sample") == sample["sample"]:
                     require(state["counts"]["running"] == 0, "Unexpected live worker")
+                    require(flow.get("ticket") == sample["ticket"], "Coordinator ticket changed")
+                    require(flow.get("status") != "blocked", "Coordinator blocked this workflow")
                     return flow
         finally:
             conn.close()
@@ -169,8 +171,8 @@ class TrelloDrill:
         reader.deliver("mcp", *self.scope, False, dict(snapshot, simulation=sample))
         if self.flow.complete or self.flow.state["halted"]:
             return
-        decision = decision_for(sample, self.stop)
         try:
+            decision = decision_for(sample, self.stop)
             if self.flow.apply(sample, decision, self.validate, self.move):
                 # A verified CLI result still needs a fresh server decision and card check.
                 sample = self.flow.observe(item["shortLink"], columns[item["idList"]])

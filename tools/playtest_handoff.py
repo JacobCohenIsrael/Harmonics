@@ -9,16 +9,10 @@ import development as dev
 from development_accept import verified_head
 from development_shift import consume, grant_key
 from stage_flow import utc
+from trello_read import identity
 
 SIGN = "[Harmonics / Coordinator]"
 USER = re.compile("ari:cloud:trello::user/[a-f0-9]{24}")
-
-
-def identity():
-    with codex_apps("trello.trelloReadMember","get_me") as read:
-        actor = read({})["id"]
-    require(USER.fullmatch(actor), "Unknown Trello account")
-    return actor
 
 
 def message(job, number="PR_NUMBER", images="SCREENSHOT_COMMIT", head="TESTED_HEAD"):

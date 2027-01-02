@@ -19,6 +19,7 @@ class Exercise(FeedbackDrill):
         self.destination = "Accepted"
         self.grant = dict(grant, lists={c["stage"]: c["id"] for c in grant["lists"]})
         self.permission = {"list_id": "2"*24, "author": AUTHOR, "since": "entry"}
+        self.poster = AUTHOR
         self.entry = {"date": "2025-01-01T00:00:00Z", "id": "first"}
         self.scope = grant["board"], grant["workspace"]
         self.stop = directory / "stop"
@@ -53,7 +54,7 @@ class Exercise(FeedbackDrill):
         return 5
 
     def post(self, message):
-        self.say(message)
+        self.say(message, self.poster)
 
     def gate_entry(self):
         return self.entry

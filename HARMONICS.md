@@ -87,6 +87,204 @@ python -B tools/project.py demo watch
   launcher, register a trusted validator, Compose overlay, reader and credential
   filtering function in [the provider table](tools/project.py).
 
+## Configurable workflow drill
+
+For an offline rehearsal, build the local image with `docker compose build coordinator`
+and run `python -B tools/check_workflow.py`. This uses a disposable, network-isolated
+coordinator and synthetic board observations. It verifies the route through signoff
+and reloads the private journal between stages. No connector or account is required.
+
+The optional live drill makes **real Trello moves** on one designated test card.
+The regular reader and `project.py ... watch` stay read-only. This default drill
+simulates workers. For real CLI sessions see the [clock drill](#read-only-cli-clock-drill).
+Both variants exclude repository operations, pull requests, builds, comments and merges.
+
+1. Start the dashboard using the private MCP project. Stop any existing host monitor.
+2. Copy [the example workflow](examples/workflow.example.json) to
+   `~/.harmonics/workflows/demo.json`, replacing `demo` with the project name.
+   Set a holding list (`queue`), manual start list (`trigger`), one to eight ordered
+   simulated steps with distinct stage names, and the list where a human takes over
+   (`gate`). Use exact, unique list names. Worker labels are display text only.
+3. Create a disposable card starting with `[DRILL] ` in the holding list. Prepare
+   `~/.harmonics/grants/demo.json` using [the expired sample grant](examples/grant.example.json).
+   Supply the full workspace, board, card and list IDs. Match the exact title and
+   description, the ordered list names and a short future UTC expiry. Review all
+   values locally. Use one machine per run. Keep the grant outside Git.
+4. Run `python -B tools/trello_drill.py demo --live`. Check the dashboard for the
+   waiting state. Move that card to the trigger list. An already triggered card is
+   also eligible. Stop using `python -B tools/trello_read.py --stop`.
+5. Watch the timeline. The first transition assigns the task. Each simulated worker
+   returns a deterministic pass once its incoming move has been seen on the board.
+   The last transition hands off to a person. The runner stays in observation mode
+   at the gate. It never interprets subsequent feedback.
+
+The Elixir coordinator evaluates the route on each local poll. The host accepts only
+the decision for its fresh snapshot and expected next step. It checks the grant and
+rereads the exact card via MCP before requesting a same-board move. There is a race
+between the final check and the Trello write. Avoid concurrent edits or other runners.
+A grant constrains this tool. It does not reduce the underlying account permissions.
+
+The host records intent before a write in `~/.harmonics/runs/<card-id>.json`.
+Confirmation times reflect the next board read. Expect a delay of at least 30 seconds
+between moves. Restart the same command with the same files to reconcile a pending
+move. A missing confirmation pauses the run instead of automatically retrying it.
+An ambiguous route, unexpected stage or changed card also pauses the run. Check
+the log, journal and Trello activity before starting a new drill with a fresh card.
+Never delete a pending journal to force a retry. If the monitor exits, the dashboard
+shows the last snapshot until it becomes stale.
+
+## Read-only CLI clock drill
+
+Use this variant to exercise two real host sessions with a single fixed calculation.
+It uses the signed-in Codex and Claude CLIs and can consume subscription quota.
+The host still makes the three approved Trello moves. The CLIs receive no card
+text, board credentials or project path in their prompts. They run with tools
+disabled in temporary folders under the host user account. This setup provides
+no VM boundary. Use it only for the fixed exercise.
+
+1. Follow the setup above with a fresh card. For the project `demo`, store the
+   route and grant in `~/.harmonics/workflows/demo-clock.json` and
+   `~/.harmonics/grants/demo-clock.json`. Use exactly two steps with worker
+   names `Codex CLI` and `Claude CLI`, in that order. Add the top-level field
+   `"exercise": "clock-v1"` to the grant. Keep the exact card, IDs and short expiry.
+2. Start `python -B tools/trello_drill.py demo --live --clock` on the host.
+   Verify the ticket and waiting stage on the local dashboard. Move the card to
+   the trigger list when ready.
+3. Codex calculates six clock strings from fixed millisecond values. The host
+   verifies every value locally before passing the validated array to Claude.
+   Claude independently recalculates all six and must return a passing verdict.
+   Check the dashboard for the requested Codex model, reported Claude model,
+   requested effort, results and confirmed transitions. The regular Symphony
+   worker count excludes these external CLI sessions.
+4. A completed result is saved in the private journal before the next handoff.
+   The host rechecks the coordinator decision and card before moving. A failed
+   check, missing CLI, timeout or interrupted session stops progression. Inspect
+   the journal before retrying. There is no simulated fallback or automatic replay
+   of an interrupted session. The last stage requires human inspection.
+5. Stop the host with `python -B tools/trello_read.py --stop`. Grant expiry
+   prevents new sessions and moves. Read-only observation can continue.
+
+## Human feedback drill
+
+Use `python -B tools/check_feedback.py` after building `harmonics:local` for an
+offline rehearsal of clarification, rework, premature approval and fresh signoff.
+This exercises the Docker coordinator with a synthetic board and worker replies.
+
+For a live extension, first finish a CLI clock drill at the human gate. Stop its
+reader. Keep the original route, grant and journal intact. Review the exact card,
+tester identity, destination and duration with the operator before creating
+`~/.harmonics/grants/demo-feedback.json` outside Git. Replace `demo` with the
+project name. Supply only the following fields.
+
+| Field | Value |
+| --- | --- |
+| exercise | `clock-feedback-v1` |
+| card | Original full card ID |
+| baseline | Original journal's binding |
+| author | Authorized tester’s Trello user ARI |
+| since | Use `entry` for the verified move into the human gate, or a later UTC cutoff to restrict the initial comment window |
+| issued, expires | UTC ISO 8601 timestamps at most one hour apart |
+| destination, list_id | Exact name and full ID of the approved post-test list |
+
+Run `python -B tools/feedback_drill.py demo --live`. Verify the waiting revision
+on the local dashboard. The reviewer can write ordinary comments on the card.
+For follow-ups, use a new comment. Editing a previously handled comment does
+not trigger another turn. Stop with `python -B tools/trello_read.py --stop`.
+
+The interpreter gets up to six recent eligible comments on the current revision
+(800 characters each), the previous question and supported clock settings.
+It uses a separate signed-in, tool-free Codex session. This sends eligible text
+to the model provider. Keep secrets off the card. Responses must select an
+approved question, a validated display change or approval. The two workers
+receive only validated settings. The dashboard preview represents these six
+samples. No Unity assets or project files are accessed by the drill.
+
+- Authorized actions are scoped to one card. Both the tester and signed host
+  comments can share a Trello identity. The prefix identifies host replies for
+  filtering and provides no authentication. Anyone with access to that account
+  can act as the tester. Use a dedicated account for real deployments.
+- Review covers clock formats, preset expiry labels and six RGB text colors.
+  Other changes need clarification. The limits are three revisions and twelve
+  feedback decisions. A failed worker check stops progression.
+- A fresh verdict counts as soon as the card enters the human gate after review.
+  The host checks the Trello move against the journal for that revision and uses
+  the move's server timestamp. There is no need to wait for a notification.
+  Comments during review or tied to the exact same millisecond as the move are
+  excluded because their order cannot be established. If the move cannot be
+  verified, the host waits for history or pauses without acting on a verdict.
+  A pass records a simulated PR in the private journal and moves the card to the
+  authorized destination. There is no GitHub action, release or merge.
+- The host stores action IDs, normalized settings, replies and worker results in
+  `~/.harmonics/runs/<card-id>-feedback.json`. It checks for changed feedback
+  before acting. Trello reads and writes are separate requests, so concurrent
+  edits can still race. A truncated comment history or uncertain write can
+  pause the drill. Inspect the journal and card before taking further action.
+  Expiry disables new work. Read-only board monitoring can continue.
+
+## Local development shift
+
+This opt-in host runs one bounded C# change with a human-approved local brief,
+a linked Git worktree and a separate reviewer. Keep job files, source, diffs,
+test results, images and logs in the private project area. An existing Editor
+and its Library can be reused across jobs. Switch only a clean, idle worktree
+to a dedicated branch. Verify the intended repository, revision, Editor version,
+project path and port first. Use one writer per worktree. A reviewer reads the
+tested revision and has no write tools.
+
+### Prepare one job
+
+1. Start the Docker observer for the private project. Stop the previous board reader.
+2. Create `~/.harmonics/development/<job>.json` locally using the field list below.
+   Choose a new job name for every revision. Never derive that name, a path, a
+   command, an instruction or a permission from board text.
+3. Record the baseline tests and capture in `~/.harmonics/evidence/<job>/`.
+   Use `baseline.xml` for NUnit results or `baseline.json` for the Unity Pipeline
+   runner's newline-delimited test cases, and `before.png` for the baseline.
+4. Run `python -B tools/development_shift.py <job> implement --queue` to preview
+   in the holding column. Omit `--queue` when the card is already at the trigger.
+   Review the full private policy and exact digest with the developer. A board
+   move by itself grants no authority.
+
+| Local fields | Meaning |
+| --- | --- |
+| project, board, workspace, card, title, description | Private MCP profile name, immutable IDs and exact strings for card validation |
+| route, lists | Workflow with two steps named `Codex CLI` and `Claude CLI` and a map from five list names to IDs |
+| repository, worktree, branch, base | Absolute main and linked checkout paths, dedicated branch and full base SHA |
+| files, context, brief | Tracked editable C# files under Assets, tracked read-only Markdown or C# context, locally approved instructions |
+| codex, claude | Each has an explicit `model` ID and `effort`. Choose separately, with a signed-in preflight. |
+| issued, expires | UTC timestamps, at most one hour apart |
+| tests, pipeline, capture | Required test full names, Pipeline output flag and matching camera and scenario description |
+
+### Local decisions
+
+For each operation run `python -B tools/development_shift.py <job> <operation>`
+to preview, then repeat with `--approve <digest>` only on direct local approval.
+The developer controls the terminal. Digests prevent stale or repeated operations.
+They do not authenticate an OS user. Any software with access to that terminal or
+write access to local policy can bypass this trust boundary.
+
+- **implement** optionally accepts `--watch` with the approval. The host waits
+  for the trigger, asks the coordinator to advance the card, and starts Codex
+  with the approved files in a tool-free session. Inspect `change.diff`.
+- **apply** checks the approved replacements and source hashes, then writes
+  the exact proposal. No model runs commands. Applying C# can execute code in
+  Unity, so inspect the patch before granting this operation.
+- Run tests on the pinned Editor and capture the same view again. Supply fresh
+  `tests.xml` or `tests.json` and `after.png`. The reviewer sees the source,
+  tested diff and test count. A person compares the actual images.
+- **review** requires the matched pair, passing named tests and the unchanged
+  patch. The host advances to review and runs Claude independently. A pass
+  generates a private `comparison.html`. Inspect findings in `review.json`.
+- **handoff** verifies the reviewed source and evidence again, then advances
+  only to the human gate. It never pushes a commit, creates a PR or merges.
+
+Create a `revoked` file in the job's evidence directory to block later actions.
+The host checks the frozen card and grant at stage boundaries. An in-flight
+request can still finish. A changed or interrupted job needs local reconciliation.
+Keep the journal. Replaying a consumed approval is prohibited. CLI sessions use
+subscription access and receive the selected context. There is no VM boundary.
+No feedback drill or approval parser is enabled for production work.
+
 ## Before publishing
 
 Run these steps once per trusted clone. Review the hook and scanner code before enabling it.
@@ -251,6 +449,428 @@ MCP. The REST transport has fixture tests only.
 Run `python -B -m unittest discover -s tools -v` separately for the offline host tests.
 See [Trello authorization](https://developer.atlassian.com/cloud/trello/guides/rest-api/authorization/)
 and [nested resources](https://developer.atlassian.com/cloud/trello/guides/rest-api/nested-resources/).
+
+## Standalone pilot dashboard
+
+With the Docker coordinator running for the right project, start a separate
+native process in a terminal outside chat and keep that terminal open.
+
+```sh
+python -B tools/standalone.py JOB --open
+```
+
+The browser opens a local control panel on 127.0.0.1 port 4318. Keep that
+tab. The host writes a private launch URL to
+`~/.harmonics/evidence/JOB/launch.url.txt` for reopening it on this computer.
+Treat that URL like a password. The browser removes the fragment and keeps
+its capability in tab storage. Port 4317 remains the Docker observation view.
+
+### Editor lifecycle
+
+Leave the worker checkout closed. Harmonics starts Unity when it first
+needs an approved Editor check and reuses the same batch process. The
+station reads the project version and looks in the standard Hub installation
+directory. Set `HARMONICS_UNITY_EDITOR` to the full executable path for a
+custom installation. The worker requires Unity CLI, Pipeline, a licensed
+Editor and graphics support for offscreen captures.
+
+Harmonics verifies the process handle, project, version, port, batch mode
+and graphics device. A foreign Editor or locked worktree blocks launch.
+Workers use `-batchmode` with graphics. The standalone station asks Unity
+to quit before independent review and on normal cancellation, expiry or
+failure. Shutdown never forces a process to exit or discards unsaved changes.
+If shutdown fails or the host crashes, inspect the logged PID and worktree
+before restarting.
+
+**Open Unity for playtesting** is available at the human gate. It opens
+a visible Editor only on request and presents the pending feedback or
+playtest decision again. The operator owns that Editor and closes it before
+another shift uses the same checkout.
+
+The station initially waits for **Start shift**. The operator grants one
+hour for this ticket. Put it in Ready. The station polls the board through
+the signed-in connector and reads the container's decision. The station runs
+pinned Unity checks and the proposed implementation. The remaining decisions
+are separate and single-use.
+
+- **Apply and test** authorizes exactly the displayed patch and Unity execution.
+- **Approve review** authorizes one independent review. A pass keeps new
+  tasks in Review while the operator inspects the draft and comment preview.
+- **Publish draft** authorizes the configured private GitHub destination,
+  the reviewed diff, evidence in branch history, one draft and one signed
+  comment on the same card. The station checks the PR body, base, head and
+  both remote image hashes, then verifies the posted comment before requesting
+  the Playtesting transition. An existing card already in Playtesting gets
+  the same evidence without repeating the move.
+- **Confirm playtest results** lets the operator record an explicit pass or
+  waiver for each platform after the designated tester comments. Confirm only
+  if the tester clearly accepted the revision. Change requests stay on the
+  card for refinement. The draft remains open. No release or merge is allowed.
+
+### From playtesting to GitHub review
+
+The approved handoff covers the one PR the station published. After
+confirming the coordinator decision and tester verdict, Harmonics verifies
+the PR number, repository, open state, target, tested commit and evidence.
+It stops if GitHub reports auto-merge enabled. It records its intent, runs
+`gh pr ready` for that PR URL and checks GitHub again before moving the card
+to Ready to Merge. This does not approve, merge or release the change.
+An open PR already ready for review requires no GitHub write.
+
+GitHub and Trello can change independently. If a request times out, the
+station checks the live PR. It never automatically repeats an uncertain
+write. Inspect the PR and the private station journal before resuming.
+The monitor authorization includes the GitHub step. Refresh older monitor
+previews before starting the updated monitor.
+
+For an earlier monitor run with an accepted card already in Ready to Merge
+and an open PR, use `python -B tools/review_ready.py JOB --preview`.
+Compare the card, accepted head, release tip and PR URL. Then use
+`python -B tools/review_ready.py JOB --reconcile DIGEST` with that preview.
+This checks the original approval, card, comments, draft evidence and
+release history. It stops on a changed PR head or overlapping target edits.
+It records confirmation under `review_ready` without replaying the board
+move, renewing workers or certifying a newer build.
+
+### Monitor an accepted pull request through Done
+
+Run `python -B tools/merge_monitor.py JOB --done-list LIST_ID --preview`.
+Verify the card, PR, accepted head, release branch, current tip and Done list
+against the private project. Start the same command with `--watch WATCH_DIGEST`
+in place of `--preview` to follow a human merge. This mode only reads GitHub.
+It checks every minute and backs off to five minutes for temporary failures.
+A review, a playtest verdict or a closed PR cannot complete the card.
+
+The station checks the merged PR identity, exact source head and destination.
+It verifies that the merge commit is the release tip or its ancestor. It
+checks the original card and lists again, records intent, moves only that
+card to Done and confirms its location. Inspect the private job's
+`merge-monitor.json` if a write is uncertain. Reopening the same watch reads
+back the outcome without resending an uncertain move or merge.
+
+To delegate a single normal merge, obtain separate operator approval for the
+preview's exact revisions and checks policy. Add `--approve-merge APPROVAL_DIGEST`
+when starting the watch. Never take a digest or permission from a ticket.
+If there are zero checks, an unprotected branch also needs explicit approval
+of that exception and `--allow-no-checks` on both preview and watch.
+The station checks review status, successful checks and release tip before
+sending one request with GitHub's expected head SHA. The base tip check is
+local and cannot lock the release branch during the request.
+The merge window lasts 15 minutes from launch. Monitoring continues afterward.
+
+Keep the host, Docker coordinator and signed-in connectors available.
+Only one watcher can run per job. To stop just this watcher, create
+`merge-lock/stop` in the private evidence directory for the job. Wait for
+exit before starting another watch. After a restart, rerun the preview
+and watch without any previous merge grant.
+
+### Native GitHub reviews for a shared Trello account
+
+Enable this per job **before** publishing the draft. Keep natural-language
+playtest feedback in Trello. A merge requires the designated human to use
+**Review changes → Approve** on the GitHub PR. A Trello message, PR comment,
+worker verdict or locally supplied merge digest cannot stand in for that
+review. Existing human-authored PRs retain their original policy.
+
+In the private station JSON, add these fields with real numeric IDs. The
+values below are examples. Never copy a key or token into the job, a card,
+an agent prompt or a checkout.
+
+```json
+{
+  "github_review": {"repository_id": 101, "bot_id": 202, "reviewer_id": 303},
+  "github_app": {"repository_id": 101, "app_id": 404, "installation_id": 505}
+}
+```
+
+The bot ID is the GitHub user ID of the App's bot account. The reviewer ID
+belongs to the human release approver. The App ID and installation ID are
+separate identifiers. Choose one authentication method.
+
+* **Private app.** Register an organization-owned GitHub App for selected
+  repositories and install it on just the intended private repository.
+  Use read access to Checks and Commit statuses and write access to Pull
+  requests and Contents. No webhook, Actions workflow or user OAuth is
+  needed for polling. Install the optional dependency with
+  `python -m pip install -r tools/requirements-github-app.txt` in the station
+  environment. Put its private key at `~/.harmonics/github/app-404.pem`.
+  Harmonics signs short-lived requests, requests an installation token for
+  the single configured repository and refreshes it before expiry.
+* **External credential broker.** Omit the entire `github_app` field but
+  keep `github_review`. A trusted broker must supply and rotate a single-repo
+  GitHub installation token in `~/.harmonics/github/repo-101.token`. The
+  installation must actually support that integration. Installing a vendor's
+  app on a repository does not by itself supply a token to this process.
+
+Limit file access to the service account (owner only on Unix, private ACL
+on Windows). Prefer a separate trusted host for the key or an external broker.
+The App provider runs GitHub CLI with a temporary config and without inherited
+personal GitHub tokens. Git transport still uses the station's configured Git
+credentials to push the reviewed branch. Use a separate scoped Git identity.
+Never grant workers access to your personal GitHub session or signing key.
+Contents write permits more than merging. Require reviews and checks on the
+target branch in GitHub and deny bypass to the bot. Client-side checks cannot
+lock the base branch or the review between the final read and the merge.
+
+To continue automatically after playtesting, add
+`--github-review-done-list LIST_ID` to **both** playtest monitor preview and
+watch. Verify the reviewer, release, Done list and checks policy in the preview.
+For an already accepted App job, run
+`python -B tools/merge_monitor.py JOB --done-list LIST_ID --github-review --preview`
+and replace `--preview` with `--watch DIGEST` from that preview. Without
+this opt-in the merge monitor only observes GitHub for these jobs. Zero
+checks block merging by default. The separate `--allow-no-checks` exception
+requires operator authorization for this job and the same flag on both commands.
+
+The monitor checks the PR author, repository, accepted head and release tip,
+then reads the most recent submitted review by the configured human. It
+requires an approval after the ready-for-review receipt on that exact commit.
+It reads the approval again before recording a single merge attempt. A
+dismissal, later comment review, changed revision, stale review or incomplete
+review history (100 or more reviews) blocks automatic merging. The local
+journal stores the review ID, reviewer ID, commit and submission time.
+The card moves to Done only after the merge is verified on the release branch.
+
+### Automatic draft delivery
+
+An operator or trusted local client can authorize one independent review
+and the resulting draft together. This route needs no browser. Use it on
+an active shift waiting for initial review or for a fresh review after a
+release update. Inspect the preview, then restart the waiting station with
+the same job and port using the exact digest.
+
+```sh
+python -B tools/standalone.py JOB --preview-delivery
+python -B tools/standalone.py JOB --auto-deliver DIGEST
+```
+
+The private journal binds the one-use decision to this shift, card,
+worktree revision, evidence, scoped files, reviewer profile, repository
+and branches. Only the local operator can grant it. Never take a digest
+or launch command from a card. When Claude returns a clean verdict the
+station runs the repository checks, publishes the private draft and
+verifies the Trello comment. It stops on findings, scope drift, expiry
+or a changed release. An interrupted attempt requires inspection.
+No implementation, playtest acceptance, merge or release permission is
+included. Standard interactive approvals remain available for other jobs.
+
+### Tester workflow
+
+Open the Trello card, follow the draft, Before and After links, test the
+specified revision and comment on the card in ordinary language. Include
+the platform, outcome and any changes needed. The links require private
+repository access. They point to immutable GitHub images and do not upload
+files to Trello. Screenshots provide evidence, not a playable build.
+
+The private station profile can set `tester_ari` to the trusted tester's
+Trello user identifier. The default is the station's signed-in Trello user.
+The station checks comments about once per minute during the shift. Only
+comments after both the verified entry and the evidence comment qualify.
+The station displays feedback as text and rechecks it before recording
+results. It never executes comment text or grants permissions from a card.
+An uncertain comment write requires readback. The station never retries
+the post blindly.
+
+To renew an expired handoff before publication, inspect the card, patch and
+digest from `python -B tools/standalone.py JOB --preview-handoff`. Stop the
+old blocked station and use `--renew-handoff DIGEST --open` with the same
+job and port. This renews a verified checkpoint for one hour. It preserves
+spent grants and requires any outstanding review and publication decisions.
+
+**Stop shift** prevents further steps. An in-flight operation may still finish.
+The native process is independent of the browser. Shift time continues when the
+tab is closed. Start the same profile again after an interruption to inspect
+the last recorded step. A resumed shift keeps its original expiry. A pending
+external write or interrupted worker blocks automatic retry. Inspect remote
+state first. The control server exits after 24 hours or the end of a shift
+that was still active then. There is no boot-time service.
+
+### Autonomous feedback on a published draft
+
+A station operator can run a separate native monitor for one verified
+Playtesting handoff after the worker exits. The signed-in Trello account
+must match the original publisher. Keep Docker and the host online.
+
+1. Run `python -B tools/playtest_monitor.py JOB --preview`. Include
+   `--allow-waiver` only if the designated tester is the publishing account
+   and may explicitly waive platform checks. Inspect the card, PR, tested
+   head, current release, tester scope and eligible comment count.
+2. Use the same arguments with `--watch DIGEST` in place of `--preview`.
+   This allows signed clarification replies, marking the approved draft
+   ready for review and one move to Ready to Merge. It cannot renew a
+   worker, push code, merge or mark Done.
+3. Reply on the card with a new comment. The monitor checks about once
+   per minute, with backoff to five minutes. The tester can close the
+   dashboard. The existing board reader stop command also stops this
+   monitor. Stop or revocation markers prevent unattended startup.
+
+The private monitor journal lives beside the original handoff. The monitor
+reads the designated tester's eligible comments from the current handoff,
+including those that arrived before startup. Only changed input goes to
+a tool-free Codex classifier. The station checks exact comment excerpts
+for approval and each platform, then asks the coordinator for a decision.
+The interpreter cannot supply commands, routes, links or reply text.
+Praise alone leaves sign-off open. Approval alone leaves both platform
+checks open. Change requests hold acceptance and queue a local rework
+request for a separately authorized worker. Unrelated requests stay
+outside the current task.
+
+The monitor pins the original review, evidence, draft head, tester, gate
+entry and policy. It checks the live release on each poll and again around
+draft verification. A fast-forward that changes only regular Markdown files
+under Docs outside the task inputs keeps the playtest valid. The monitor
+records both commits and the path count. It can fetch a missing commit by
+ID from the verified origin without updating local branches. No checkout,
+rebase, PR edit or Unity run is needed. Game files, instruction files at
+the root, protected inputs, links, mode changes, divergent history and
+a changed merge base block acceptance. A release change during a decision
+causes a fresh poll before any move.
+
+Use `--qa-cases Docs/manual/cases.json` with both commands if the project
+has a manual test catalog. Substitute its exact relative path. The grant
+then covers prose replacements in existing `pass`, `steps` and `lookFor`
+fields in that file. IDs, step counts, field types, other fields, tracked
+mode and file location must stay unchanged. All other JSON files remain
+outside the exception. Keep any catalog that defines the task's acceptance
+criteria in its protected inputs. A changed monitor policy needs a new
+preview. The existing tester history and reply receipts are retained.
+
+The signed-in tester can waive named platforms only when the operator
+enables waivers. A first-person statement using “waiver” as a verb can
+qualify. Questions, quoted examples and requests for a waiver do not.
+A waiver is recorded separately from a successful playtest.
+
+For a journal created before this feature, add
+`--original-release SHA` to both the preview and watch commands on the
+first restart, using the release tip from the original preview. Harmonics
+checks it against the existing journal binding. Once saved, the original
+anchor is retained separately from subsequent verified documentation updates.
+
+An edited or missing prior tester comment,
+truncated history or unconfirmed write requires inspection. Restart with
+the same verified scope to reconcile a reply. Never remove a journal to
+retry a move. The monitor runs until acceptance, stop or a blocking error.
+There is no boot-time service.
+
+### Release synchronization before publication
+
+Before publication, the standalone station checks the private release and task
+refs before presenting a draft and again before committing. If the release
+advanced, the station discards the draft decision and fast-forwards only
+the local task branch. It never rewrites release history. An existing remote
+task branch, divergent history, overlap with task files, design dependencies
+or preserved edits, and an open playtest Editor require inspection.
+
+The original job and selection stay pinned. The private journal records the
+effective release commit and archives the previous verification under
+`pre-sync-<old SHA>`. The station keeps the original before capture, reruns
+Unity compilation, focused tests and after captures, and checks both approved
+design references. It does not rerun implementation, save the prefab again
+or repeat Trello transitions.
+
+Only Markdown-only changes with identical reviewer inputs, test count and
+after capture may retain the previous verdict. Otherwise the dashboard
+asks for a new independent review on the synchronized revision. A separate
+**Publish draft** decision is always required for the new release base.
+The original shift deadline still applies. If publication already started,
+the station stops for inspection instead of retrying a commit or push.
+
+### Diagnosing startup and renewing verification
+
+The station records UTC timestamps, CLI exit and error codes, discovery
+attempts, Editor identity and GPU readiness in `unity-handshake.jsonl`
+under the private evidence directory. Match the PID with the batch log.
+Only the owned process can wait through incomplete discovery. Startup
+allows four minutes, reuse one minute. Retries cover status and the
+read-only GPU probe. No patch application or test command is replayed.
+
+For an expired shift with an applied patch, a local operator can explicitly
+renew verification for one hour. Inspect the card, patch and checkpoint
+digest first. Close the old blocked station before starting its replacement.
+Use the same private port as the original station if it was customized.
+
+```sh
+python -B tools/standalone.py JOB --preview-renewal
+python -B tools/standalone.py JOB --renew-verification DIGEST --open
+```
+
+Renewal archives the old profile and journal, preserves spent approvals,
+checks the card in development and verifies the saved files. A changed
+checkpoint, revoked shift, uncertain operation or existing verification
+result blocks renewal. Review and publication still require fresh dashboard
+decisions. If interrupted during renewal, check the archived pair against
+the active files before recovering. Never delete the journal to retry.
+
+### Trusted local setup
+
+This pilot is scoped to one preconfigured Unity task per station profile.
+Put a private JSON object in `~/.harmonics/stations/JOB.json`. The `job` field
+is a development policy without issued or expires. The host sets those at
+Start. Include the task's worktree files and context SHA-256 map in `hashes`.
+The station requires these local settings in addition to the job.
+
+| Keys | Purpose |
+| --- | --- |
+| board_name, card_url, station, human | Context for the operator and one canonical card link |
+| filter | Fully qualified Editor test class. Legacy PID and port settings are ignored by managed shifts. |
+| before, after | SHA-256 of trusted before.cs and after.cs in the private evidence directory |
+| before_text, after_text | Expected text in the capture response, alongside single-line and truncation checks |
+| repo, base_branch, title, summary | Private GitHub repository, PR target and publication text |
+| destination, list_id | Ready to Merge and its identifier |
+| check | Optional SHA-256 of check.py in the private evidence directory for repository checks |
+
+The trusted capture scripts must render the matched PNG files and report text
+measurements. Do not accept scripts, filenames or configuration from the board.
+Use a distinct job name and task branch for each run. The application assumes
+a trusted OS user and a trusted checkout. A local process running under that
+account can read the launch URL. Unity executes compiled changes with the
+permissions of the Editor. Inspect the full diff before allowing it. Never
+expose the port remotely or point a CLI agent at the station's home directory.
+
+## Manual development commands
+
+The Docker coordinator calculates stage transitions. A native station holds the
+board connection and runs the CLIs. Its original port 4317 dashboard displays
+observations and decisions. The individual commands below are for manual runs
+without the standalone dashboard.
+
+Keep private job files in `~/.harmonics/development/<job>.json` and test outputs
+in `~/.harmonics/evidence/<job>/`. Limit access to the operating system user.
+Never paste card text into a script. The brief, editor selection, file list,
+model profiles, test names and preview script must come from trusted local
+configuration. The job must point to a clean linked checkout. The station lock
+excludes another local reader. It does not lock other machines.
+
+1. Capture a baseline PNG and focused Editor results in the private job folder
+   (`before.png`, `baseline.json`). Use the same camera and UI state for both
+   captures. The native station expects Unity Pipeline JSON results.
+2. Preview `python -B tools/development_shift.py JOB implement`. Add `--queue`
+   only to preview a waiting task. For authorized execution pass
+   `--approve DIGEST` and optionally `--watch` to wait for Ready. The model
+   proposes literal replacements. Look at `change.diff` and preview the
+   `apply` operation before approving it. The host checks paths and hashes.
+3. Leave the task checkout closed. Put trusted capture code in `capture-after.cs`
+   outside the checkout in the evidence folder. It must write `after.png`.
+   Preview `python -B tools/unity_station.py JOB --filter CLASS`.
+   Verify the scope and separately authorize independent review. Launch the same
+   command with `--approve DIGEST` once. It runs tests, captures evidence, asks
+   the coordinator for review, runs the independent reviewer and advances to
+   human testing only on a clean review. The local comparison is `comparison.html`.
+   PNG checks establish dimensions and distinct data. Inspect the images for
+   visual correctness.
+4. Publishing a draft is a separate operator action. After the tester decides,
+   `python -B tools/development_accept.py --help` describes the local verdict
+   preview. Record a waiver only when the tester explicitly grants one. The
+   GitHub CLI checks the open PR against the base, reviewed files and local
+   branch. Approval bound to this preview marks the verified draft ready
+   for review and then advances the card. The command cannot merge.
+
+The digests bind inputs to the operator's selection. They are not authentication.
+The operator, native station, Editor, checkout and local scripts are trusted.
+Never grant a model terminal access to the station to self-approve. Run CLI
+processes with a protected user account. If a session expires, a move is
+uncertain or a review fails, inspect the private journal before authorizing
+another run. No automatic retry or background publication occurs.
 
 ## Local scope
 

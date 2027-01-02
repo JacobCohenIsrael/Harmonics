@@ -1,6 +1,6 @@
 # Symphony
 
-**Harmonics fork.** Use [private project profiles](HARMONICS.md#private-projects) to observe different teams' boards with the same tool. See the [local Docker runbook](HARMONICS.md), [read-only Trello monitor](HARMONICS.md#monitor-continuously) and [publication safeguards](HARMONICS.md#before-publishing). The upstream instructions below describe the agent workflow.
+**Harmonics fork.** Use [private project profiles](HARMONICS.md#private-projects) to observe different teams' boards with the same tool. See the [local Docker runbook](HARMONICS.md), [read-only Trello monitor](HARMONICS.md#monitor-continuously), [configurable workflow drill](HARMONICS.md#configurable-workflow-drill), [read-only CLI clock drill](HARMONICS.md#read-only-cli-clock-drill), [human feedback drill](HARMONICS.md#human-feedback-drill), [local development shift](HARMONICS.md#local-development-shift) and [publication safeguards](HARMONICS.md#before-publishing). The upstream instructions below describe the agent workflow.
 
 Symphony turns project work into isolated, autonomous implementation runs, allowing teams to manage
 work instead of supervising coding agents.

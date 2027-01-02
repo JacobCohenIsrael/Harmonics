@@ -68,7 +68,8 @@ def decide(answer, messages, can_waive, checks):
                 continue
             verdict = WAIVE if re.search(WAIVE,quote,re.I) else r"\bwaiver\b"
         # The quote must name the check and the verdict, and the comment must say they belong together.
-        if re.search(verdict,quote,re.I) and any(checks.stated(m,field,verdict) for m in sources):
+        if (re.search(verdict,quote,re.I) and any(checks.stated(m,field,verdict) for m in sources)
+                and not checks.doubted(field,messages)):
             found[field] = label
     if intent in ("changes","separate","unclear"):
         return dict(checks.pack(found), intent=intent)
@@ -76,10 +77,22 @@ def decide(answer, messages, can_waive, checks):
     if intent == "approve" and not (evidence and any(evidence in m for m in messages)
                                     and re.search(APPROVE,evidence,re.I)):
         intent = "positive"
-    if any(re.search(checks.unsafe, re.sub(r"\bno (?:issues|problems|clipping|overlap|bugs)\b", "",
-                                    m.replace("’","'"),flags=re.I),re.I) for m in messages):
+    if checks.unclear(messages):
         intent, found = "unclear", pending
     return dict(checks.pack(found), intent=intent)
+
+
+def supported(decision, messages, checks):
+    """Check a saved approval against its comments again, with the rules in force now."""
+    def said(check, result):
+        if checks.doubted(check,messages):
+            return False
+        if result == "passed":
+            return any(checks.stated(m,check,PASS) for m in messages)
+        return any(waiver_evidence(m,messages,checks) and
+                   checks.stated(m,check,WAIVE if re.search(WAIVE,m,re.I) else r"\bwaiver\b") for m in messages)
+    return (decision["intent"] == "approve" and not checks.unclear(messages) and any(re.search(APPROVE,m,re.I) for m in messages)
+            and all(said(check,result) for check, result in checks.complete(decision).items()))
 
 
 def interpret(items, previous, profile, can_waive, checks):

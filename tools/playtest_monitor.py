@@ -273,7 +273,11 @@ class Monitor(Acceptance):
             require(not previous, "Tester feedback was removed")
             return
         key = dev.digest([self.key,items])
-        if key == previous.get("digest"):
+        # An approval saved before an update is read again with the current rules. Once its board move was
+        # requested, nothing is asked or sent again. Acceptance itself stops or settles that move.
+        recheck = (key == previous.get("digest") and previous["action"] == "approve" and not self.s.get("running")
+                   and not feedback.supported(previous,[i["text"] for i in items],self.accepts))
+        if key == previous.get("digest") and not recheck:
             if previous["action"] == "approve":
                 self.complete_verdict(items,previous)
             elif not previous.get("reply"):

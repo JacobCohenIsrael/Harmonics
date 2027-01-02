@@ -71,9 +71,11 @@ monitors of an already published draft.
 comments. It defaults to the first profile, which is Codex for an earlier
 job that has one.
 
-Agent roles are separate from board access. Live Trello reads and moves
-through MCP still go through the Codex CLI's signed-in app connection, even
-when Codex has no role in the job. No Codex model runs for those calls.
+**Known limitation:** agent roles are separate from board access. Development
+jobs still read and update Trello through the Codex CLI's signed-in app
+connection, even when Codex has no role in the job. No Codex model runs for
+those calls. This dependency is being removed in favor of a replaceable board
+connection.
 
 ### Run a live Python example
 

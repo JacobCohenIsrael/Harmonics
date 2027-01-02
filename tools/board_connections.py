@@ -74,7 +74,7 @@ def https_get(host, authorization):
 
 def mcp_failure(error):
     # Classify only explicit error envelopes. A card title cannot request retries.
-    if re.search(r"\b429\b|rate[ _-]?limit|too many requests|timed? out|temporarily unavailable",
+    if re.search(r"\b429\b|rate[ _-]?limit|too many requests|timed?[ _-]?out|temporarily unavailable",
                  json.dumps(error), re.I):
         raise TemporaryReadError("Board service temporarily unavailable")
     raise ReadError("Board read failed. Check connector access.")
@@ -134,7 +134,10 @@ def codex_apps(tool, action):
             process.stdin.flush()
             deadline = time.monotonic() + 45
             while number:
-                reply = responses.get(timeout=max(0, deadline - time.monotonic()))
+                try:
+                    reply = responses.get(timeout=max(0, deadline - time.monotonic()))
+                except queue.Empty:
+                    raise TemporaryReadError("Codex Apps did not answer in time") from None
                 if not reply:
                     raise TemporaryReadError("Codex Apps connection closed")
                 if "method" in reply:

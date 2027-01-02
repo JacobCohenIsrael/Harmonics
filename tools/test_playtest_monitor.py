@@ -8,6 +8,7 @@ from uuid import uuid4
 import acceptance_checks
 import development as dev
 import board_connections as conn
+from trello_board import TrelloBoard
 import playtest_feedback as language
 import playtest_monitor as monitor
 import playtest_handoff as pt
@@ -147,6 +148,67 @@ class InterpreterTests(TestCase):
         text = "Android passed on an emulator"
         answer = response(editor="passed",editor_quote="Editor passed",device="passed",device_quote=text)
         self.assertEqual(language.decide(answer,["Approved","Editor passed",text],True,CHECKS)["intent"],"unclear")
+
+    def both(self, text, rows=None, first="Approved. Editor passed."):
+        """Whether this comment waives Android: in the first reading, and in the check of the saved approval."""
+        checks = acceptance_checks.AcceptanceChecks(acceptance_checks.configured(rows or [
+            dict(id="editor",label="Editor",words=["editor"]),dict(id="android",label="Android phone",words=["android"])]))
+        # The model can leave out the white space around its quote.
+        found = {language.decide(dict(intent="approve",approval="Approved",editor="passed",editor_quote="Editor passed",
+                                      android="waived",android_quote=quote),[first,text],True,checks)["checks"]["android"]
+                 for quote in (text,text.strip())}
+        saved = language.supported(dict(intent="approve",checks=dict(editor="passed",android="waived")),[first,text],checks)
+        self.assertEqual(len(found),1,"The quote's white space changed the result")
+        return found == {"waived"}, saved
+
+    def test_nothing_unread_makes_a_waiver_plain(self):
+        hebrew = "רק אם הבדיקה עוברת"  # Only if the test passes
+        for text in ("I waive Android, 2","I waive Android, _","I waive Android, "+hebrew,"I waive Android "+hebrew,
+                     "I waive Android.\n"+hebrew,"I waive Android, если","I waive Android, 👎","I waiver Android, 2",
+                     "I waiver Android "+hebrew,"I waive Android\nfor this","I waiver Android\nfor this","I waiver Android\r\nfor this",
+                     "I waive Android\ntoday","I waive Android, this version","I waive Android...\ntoday",
+                     "I wouldn't...\nskip Android.","I wouldn't…\nskip Android.","I wouldn't;\nskip Android.",
+                     "I wouldn't.\r\n\r\nSkip Android.","I would!\nSkip Android.","Tomorrow...\nskip Android."):
+            with self.subTest(text):
+                self.assertEqual(self.both(text),(False,False))
+
+    def test_plain_waivers_survive_line_ends_and_spaces(self):
+        for text in ("I waive Android.","I waive Android.\r\n","I waive\tAndroid.","I waive\u00a0Android",
+                     "I waive Android\r\nfor this revision.","I waive Android\nfor this revision.",
+                     "Ready to merge\nEditor passed\nI waive Android for this revision.",
+                     "Ready to merge\r\nEditor passed\r\nI waive Android for this revision.\r\n",
+                     "Editor passed; I waive Android","Yes, I waive Android.","We played it and I waive Android",
+                     "I waiver Android","I waiver Android.\n","\n I waiver Android for this revision.\r\n","I waiver\tAndroid phone"):
+            with self.subTest(text):
+                self.assertEqual(self.both(text),(True,True))
+
+    def test_two_word_names_work_in_both_spellings(self):
+        rows = [dict(id="editor",label="Editor",words=["editor"]),dict(id="android",label="Smoke suite",words=["smoke"])]
+        other = [rows[0],dict(rows[1],words=["smoke suite"])]
+        for verb in ("waive","waiver"):
+            for checks in (rows,other):
+                with self.subTest(verb=verb,words=checks[1]["words"]):
+                    self.assertEqual(self.both(f"I {verb} the smoke suite.\n",checks),(True,True))
+                    self.assertEqual(self.both(f"I {verb} the smoke suite\nfor this",checks),(False,False))
+
+    def test_text_that_cannot_be_read_holds_what_came_before_it(self):
+        ok, hebrew = ["Approved","Editor passed","Android passed"], "רק אם האנדרואיד עובד"  # Only if Android works
+        def read(messages):
+            quotes = dict(editor_quote="Editor passed",device_quote="Android passed")
+            found = language.decide(response(editor="passed",device="passed",**quotes),messages,True,CHECKS)
+            saved = language.supported(dict(intent="approve",editor="passed",device="passed"),messages,CHECKS)
+            self.assertEqual(saved,(found["intent"],found["editor"],found["device"]) == ("approve","passed","passed"))
+            return found["intent"], found["editor"], found["device"]
+        self.assertEqual(read(ok),("approve","passed","passed"))
+        self.assertEqual(read(["Approved "+hebrew,*ok[1:]]),("positive","passed","passed"))
+        self.assertEqual(read([hebrew+"\nApproved",*ok[1:]]),("positive","passed","passed"))
+        self.assertEqual(read([ok[0],"Editor passed\n"+hebrew,ok[2]]),("positive","pending","passed"))
+        self.assertEqual(read([*ok[:2],"Android passed ❌"]),("positive","pending","pending"))
+        self.assertEqual(read([*ok,hebrew]),("positive","pending","pending"))
+        # A comment in Hebrew does not block the revision. The tester states the verdict after it.
+        self.assertEqual(read([hebrew,*ok]),("approve","passed","passed"))
+        self.assertEqual(read([*ok,hebrew,"Approved. Editor passed. Android passed."]),("approve","passed","passed"))
+        self.assertEqual(read(["Approved 🎉 naïve café",*ok[1:]]),("approve","passed","passed"))
 
     def test_only_a_direct_statement_waives(self):
         def read(text, editor="passed", messages=None):
@@ -358,6 +420,9 @@ class MonitorTests(TestCase):
         m.info = dict(destination="Merge",list_id="list")
         m.route = dict(gate="Test")
         m.record, m.log = {}, mock.Mock()
+        # Tests never reach a signed-in account.
+        self.enterContext(mock.patch("trello_board.codex_apps",side_effect=AssertionError("Live connection")))
+        m.board = mock.Mock(**{"member.return_value":"tester"})
         self.items = [dict(id="one",text="Approved")]
         self.card = dict(comments=[])
         m.read = mock.Mock(side_effect=lambda:(self.card,list(self.items)))
@@ -465,7 +530,10 @@ class MonitorTests(TestCase):
         m.release = "b"*40
         m.receipt.update(number=11,url="https://example.invalid/pr")
         m.names = ["Test"]
-        m.p.update(lists={"Test":"1"*24})
+        m.p.update(card="c"*24)
+        m.stages = {"Test":"1"*24}
+        m.board = TrelloBoard(dict(board_id="a"*24,workspace_id="b"*24),"mcp")
+        self.enterContext(mock.patch.object(TrelloBoard,"member",return_value="tester"))
         m.s = dict(binding="job",halted=False,patch="patch",reviewed={"evidence":"pair"})
         m.j = mock.Mock(state=m.s)
         m.validate = mock.Mock()
@@ -475,7 +543,7 @@ class MonitorTests(TestCase):
         self.items.append(dict(id="two",text="Editor passed, waive Android"))
         self.parse.return_value = (response(editor="passed",device="waived"),{})
         self.ready = self.enterContext(mock.patch("review_ready.ensure_ready"))
-        return self.enterContext(mock.patch("trello_drill.TrelloDrill.move"))
+        return self.enterContext(mock.patch("board_job.BoardJob.move"))
 
     def test_real_acceptance_path_through_mock_move(self):
         move = self.prepare_acceptance()

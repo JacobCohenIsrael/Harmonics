@@ -13,6 +13,7 @@ import project_checks
 import worker_roles
 from board_connections import ReadError, require
 from stage_flow import utc
+from ticket_board import field
 
 
 class BaseAdvanced(ReadError):
@@ -94,7 +95,7 @@ class Draft:
         j.checks.independent(worker_roles.saved_review(j.s))
         self.remote()
         return dict(repo=self.repo, target=self.target, base=self.base, branch=self.source,
-                    patch=j.s["patch"], review=j.s["reviewed"], card=j.p["card"], title=self.config["title"],
+                    patch=j.s["patch"], review=j.s["reviewed"], card=j.ticket, title=self.config["title"],
                     body=self.body("EVIDENCE_COMMIT"), config=dev.digest(self.config),
                     handoff=j.handoff_preview())
 
@@ -106,7 +107,7 @@ class Draft:
         relation = self.job.s["reports"][-1].get("independence")
         relation = f" ({relation})" if relation else ""
         return (checks.intro +
-                self.config["summary"] + "\n\n[Board task](" + self.config["card_url"] + ")\n\n"
+                self.config["summary"] + "\n\n[Board task](" + field(self.config,"ticket_url") + ")\n\n"
                 "## Before and after\n\n" + checks.section(url) + "\n\n## Verification\n\n"
                 "- " + checks.result(evidence["tests"]["count"]) + "\n"
                 "- Independent source review passed" + relation + ".\n"

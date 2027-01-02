@@ -85,11 +85,12 @@ monitors of an already published draft.
 comments. It defaults to the first profile, which is Codex for an earlier
 job that has one.
 
-**Known limitation:** agent roles are separate from board access. Development
-jobs still read and update Trello through the Codex CLI's signed-in app
-connection, even when Codex has no role in the job. No Codex model runs for
-those calls. This dependency is being removed in favor of a replaceable board
-connection.
+Agent roles are separate from board access. Jobs reach the board through the
+[connection](#board-connections) chosen in their private project file.
+
+**Known limitation:** the only connection that can run a whole job today is
+Trello's `mcp`. It uses the Codex CLI's signed-in app connection, even when
+Codex has no role in the job. No Codex model runs for those calls.
 
 ### Run a live Python example
 
@@ -185,7 +186,14 @@ passed, terminal untested" only the first one passes. Uncertain, conditional,
 quoted or reported wording, such as "should pass" or "Sam says it passed", stays
 pending and the monitor asks again. A waiver has to be a direct statement: "I waive
 the terminal", "we waive the terminal" or "skip the terminal", with "for this
-revision" if you like. Any other wording about a waiver stays pending. The dashboard, feedback monitor and acceptance command
+revision" if you like. Any other wording about a waiver stays pending.
+
+Results and approvals are read in English only. A comment with words in another
+script, such as Hebrew, or with a mark like ❌ gives none, and holds the ones given
+before it, because it could limit them. The monitor asks again. State the approval
+and every result in English after that comment.
+
+The dashboard, feedback monitor and acceptance command
 all use this list. A job without it is refused, except
 [Unity jobs](#unity-integration-optional), which keep their original two checks.
 
@@ -292,8 +300,7 @@ python -B tools/project.py demo watch
   separation prevents accidental inclusion in this repository. It does not isolate
   them from other programs running as the same user.
 - The lower-level commands below remain available for direct use. To extend the
-  launcher, register a trusted validator, Compose overlay, reader and credential
-  filtering function in [the provider table](tools/project.py).
+  launcher, see [adding another provider](#adding-another-provider).
 
 ## Configurable workflow drill
 
@@ -318,7 +325,7 @@ Both variants exclude repository operations, pull requests, builds, comments and
    Supply the full workspace, board, card and list IDs. Match the exact title and
    description, the ordered list names and a short future UTC expiry. Review all
    values locally. Use one machine per run. Keep the grant outside Git.
-4. Run `python -B tools/trello_drill.py demo --live`. Check the dashboard for the
+4. Run `python -B tools/board_drill.py demo --live`. Check the dashboard for the
    waiting state. Move that card to the trigger list. An already triggered card is
    also eligible. Stop using `python -B tools/trello_read.py --stop`.
 5. Watch the timeline. The first transition assigns the task. Each simulated worker
@@ -355,7 +362,7 @@ no VM boundary. Use it only for the fixed exercise.
    `~/.harmonics/grants/demo-clock.json`. Use exactly two steps with worker
    names `Codex CLI` and `Claude CLI`, in either order. Add the top-level field
    `"exercise": "clock-v1"` to the grant. Keep the exact card, IDs and short expiry.
-2. Start `python -B tools/trello_drill.py demo --live --clock` on the host.
+2. Start `python -B tools/board_drill.py demo --live --clock` on the host.
    Verify the ticket and waiting stage on the local dashboard. Move the card to
    the trigger list when ready.
 3. The first worker calculates six clock strings from fixed millisecond values.
@@ -387,12 +394,12 @@ project name. Supply only the following fields.
 | Field | Value |
 | --- | --- |
 | exercise | `clock-feedback-v1` |
-| card | Original full card ID |
+| ticket | Original full card ID |
 | baseline | Original journal's binding |
 | author | Authorized tester’s Trello user ARI |
 | since | Use `entry` for the verified move into the human gate, or a later UTC cutoff to restrict the initial comment window |
 | issued, expires | UTC ISO 8601 timestamps at most one hour apart |
-| destination, list_id | Exact name and full ID of the approved post-test list |
+| destination, stage_id | Exact name and full ID of the approved post-test list |
 
 Run `python -B tools/feedback_drill.py demo --live`. Verify the waiting revision
 on the local dashboard. The reviewer can write ordinary comments on the card.
@@ -453,8 +460,8 @@ tested revision and has no write tools.
 
 | Local fields | Meaning |
 | --- | --- |
-| project, board, workspace, card, title, description | Private MCP profile name, immutable IDs and exact strings for card validation |
-| route, lists | Two ordered [worker assignments](#assign-development-workers) and a map from five list names to IDs |
+| project, scope, ticket, title, description | Private project name, the same scope as that project, and the ticket's immutable ID and exact text |
+| route, stages | Two ordered [worker assignments](#assign-development-workers) and a map from five stage names to IDs |
 | repository, worktree, branch, base | Absolute main and linked checkout paths, dedicated branch and full base SHA |
 | files, context, brief | Approved files and read-only context for the selected verifier, plus trusted local instructions |
 | profiles | Approved [worker profiles](#assign-development-workers), with a signed-in preflight. Earlier jobs use one `codex` and one `claude` object. |
@@ -533,15 +540,19 @@ the offline tests.
 
 ## Board connections
 
-A host reader selects a **named connection**. Each connection pairs a read channel
-with a function that maps that provider's response into a board snapshot.
-The scheduler still only receives the snapshot. Changing the connection for a
-board never changes its execution permissions.
+Jobs, stations, monitors and drills use tickets, stages and members. They never
+call a provider's own tools. Each private project names one provider and one
+**connection** to it. Changing the connection for a board never changes its
+execution permissions, and no run falls back to another connection or account.
 
-| Trello profile | How access is obtained | Verification |
-| --- | --- | --- |
-| `mcp` (default) | Existing signed-in Codex Apps connector | Live pilot read |
-| `rest` | Host API key and delegated Trello token | Offline fixtures |
+| Trello connection | How access is obtained | What it can do | Tested with |
+| --- | --- | --- | --- |
+| `mcp` (default) | Existing signed-in Codex Apps connector | Everything a job needs | Live pilot before the contract below, offline tests since |
+| `rest` | Host API key and delegated Trello token | Read the board only | Offline fixtures |
+
+A job needs all six operations in the table below. It is refused before any work
+starts when its connection lacks one. `rest` therefore serves the read-only
+dashboard and cannot run a job.
 
 For a single read, pass `--connection mcp` or `--connection rest` to the reader.
 The old `--source` option is an alias. To change the default for a shell session,
@@ -550,8 +561,54 @@ takes precedence. Missing credentials, unsupported names and denied reads stop
 that run. The reader does not try another profile. A failed read can leave the
 previous snapshot on the dashboard, so check its timestamp.
 
+### The board contract
+
+[`Board`](tools/ticket_board.py) lists what a provider supplies.
+
+| Operation | Result |
+| --- | --- |
+| `snapshot` | The board's stages and open tickets |
+| `ticket` | One ticket with its stage, text, link, state and comments |
+| `last_move` | The ticket's latest stage change, with the time recorded by the provider |
+| `member` | The member this connection acts as |
+| `move` | One request to bring the ticket to a stage |
+| `comment` | One request to add a comment |
+
+- IDs and links are opaque to jobs. The provider checks their form, and refuses
+  a job that belongs to another board.
+- A move names the stage to reach, not how to get there. Trello changes the
+  card's list. A provider with transitions uses the one permitted transition
+  that leads there, and refuses the move when there is none or more than one.
+  This is known only at the time of the move.
+- A write runs its final permission check immediately before the request and is
+  sent once. The caller reads the board back to confirm it. An unconfirmed write
+  stops the job for inspection.
+
+Private files use neutral field names, and `tester` for the trusted tester. Files
+written for Trello keep working with their earlier names, and their approvals and journals stay valid. Do not use both
+names of one field in the same file.
+
+| Field | Earlier Trello name |
+| --- | --- |
+| scope | board and workspace |
+| ticket | card |
+| stages | lists |
+| ticket_url | card_url |
+| stage_id | list_id |
+
+`--stage-id`, `--done-stage` and `--github-review-done-stage` replace the options
+that end in `list-id` or `done-list`. The earlier options still work.
+
 ### Adding another provider
 
+- Subclass `Board`, state which operations each connection supports, and register
+  the class in [the provider table](tools/project.py). Trello's
+  [provider](tools/trello_board.py) is the complete example. A
+  [synthetic provider](tools/board_fixture.py) with other ID shapes and named
+  transitions runs a whole offline job in the tests.
+- The coordinator reads its own snapshot format. `deliver` converts to it. Only
+  Trello's format exists in the coordinator, so a real second provider also needs
+  a Compose overlay and a reader there.
 - [Board connections](tools/board_connections.py) supplies the signed-in MCP
   channel and HTTPS GET channel. Bind the allowed tool and action or HTTPS
   host in trusted code. The provider owns pagination, scope checks and decoding.
@@ -727,7 +784,7 @@ move, renewing workers or certifying a newer build.
 
 ### Monitor an accepted pull request through Done
 
-Run `python -B tools/merge_monitor.py JOB --done-list LIST_ID --preview`.
+Run `python -B tools/merge_monitor.py JOB --done-stage STAGE_ID --preview`.
 Verify the card, PR, accepted head, release branch, current tip and Done list
 against the private project. Start the same command with `--watch WATCH_DIGEST`
 in place of `--preview` to follow a human merge. This mode only reads GitHub.
@@ -807,10 +864,10 @@ target branch in GitHub and deny bypass to the bot. Client-side checks cannot
 lock the base branch or the review between the final read and the merge.
 
 To continue automatically after playtesting, add
-`--github-review-done-list LIST_ID` to **both** playtest monitor preview and
+`--github-review-done-stage STAGE_ID` to **both** playtest monitor preview and
 watch. Verify the reviewer, release, Done list and checks policy in the preview.
 For an already accepted App job, run
-`python -B tools/merge_monitor.py JOB --done-list LIST_ID --github-review --preview`
+`python -B tools/merge_monitor.py JOB --done-stage STAGE_ID --github-review --preview`
 and replace `--preview` with `--watch DIGEST` from that preview. Without
 this opt-in the merge monitor only observes GitHub for these jobs. Zero
 checks block merging by default. The separate `--allow-no-checks` exception
@@ -864,8 +921,8 @@ each check, its outcome and any changes needed. The links require private
 repository access. They point to immutable files on GitHub and do not upload
 anything to Trello. They are evidence, not a build to test.
 
-The private station profile can set `tester_ari` to the trusted tester's
-Trello user identifier. The default is the station's signed-in Trello user.
+The private station profile can set `tester` to the trusted tester's
+member ID. For Trello this is the user ARI. The default is the station's signed-in user.
 The station checks comments about once per minute during the shift. Only
 comments after both the verified entry and the evidence comment qualify.
 The station displays feedback as text and rechecks it before recording
@@ -1008,9 +1065,9 @@ type can need more, as [Unity](#unity-integration-optional) does.
 
 | Keys | Purpose |
 | --- | --- |
-| board_name, card_url, station, human | Context for the operator and one canonical card link |
+| board_name, ticket_url, station, human | Context for the operator and one canonical ticket link |
 | repo, base_branch, title, summary | Private GitHub repository, PR target and publication text |
-| destination, list_id | Ready to Merge and its identifier |
+| destination, stage_id | Ready to Merge and its identifier |
 | play | Optional instructions for the tester |
 | docs_folder | Optional documentation folder for the [feedback monitor](#autonomous-feedback-on-a-published-draft) |
 | check | Optional SHA-256 of check.py in the private evidence directory for repository checks |

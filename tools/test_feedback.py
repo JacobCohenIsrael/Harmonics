@@ -6,7 +6,8 @@ from unittest import TestCase, mock
 import clock_feedback as language
 import clock_workers as clock
 from board_connections import ReadError, TemporaryReadError
-from trello_drill import verified_entry
+from board_job import verified_entry
+from trello_board import TrelloBoard
 from check_feedback import fixture, AUTHOR
 from feedback_drill import comments, preview
 from test_clock_workers import claude, codex
@@ -17,7 +18,7 @@ class FeedbackTest(TestCase):
         self.path = Path(self.enterContext(TemporaryDirectory()))
         self.runbook = fixture(self.path)
         self.enterContext(mock.patch("builtins.print"))
-        self.enterContext(mock.patch("feedback_drill.reader.deliver"))
+        self.enterContext(mock.patch("trello_board.reader.deliver"))
         self.ask = self.enterContext(mock.patch.object(language, "interpret"))
 
     def test_wrong_author_and_own_comments_cannot_approve(self):
@@ -91,7 +92,7 @@ class FeedbackTest(TestCase):
         r.say("Pass")
         self.assertFalse(comments(r.validate(r.gate), AUTHOR, r.log[-1]["date"]))
         with self.assertRaises(ReadError):
-            comments(dict(commentsHasMore=True, comments=[]), AUTHOR, r.s["since"])
+            comments(dict(more_comments=True, comments=[]), AUTHOR, r.s["since"])
 
     def test_revision_cap(self):
         r = self.runbook
@@ -176,11 +177,16 @@ class FeedbackTest(TestCase):
 
 class MoveHistoryTest(TestCase):
     receipt = {"requested": "2025-02-01T00:00:01Z", "confirmed": "2025-02-01T00:00:34Z"}
-    action = dict(card={"id": "ticket"}, id="move", date="2025-02-01T00:00:01.680Z",
-                  listBefore={"id": "review"}, listAfter={"id": "gate"})
+    board = TrelloBoard(dict(board_id="a"*24, workspace_id="b"*24), "mcp")
+    action = dict(card={"id": board.ari("card", "c"*24)}, id="move", date="2025-02-01T00:00:01.680Z",
+                  listBefore={"id": board.ari("list", "d"*24)}, listAfter={"id": board.ari("list", "e"*24)})
 
     def lookup(self, read):
-        return verified_entry(read, "board", "ticket", "review", "gate", self.receipt)
+        with mock.patch("trello_board.codex_apps") as apps:
+            apps.return_value.__enter__.return_value = read
+            event = self.board.last_move("c"*24)
+            apps.assert_called_once_with("trello.trelloReadBoard", "list_activity")
+        return verified_entry(event, "d"*24, "e"*24, self.receipt)
 
     def test_paginates_filtered_history_and_preserves_milliseconds(self):
         read = mock.Mock(side_effect=[
@@ -194,7 +200,7 @@ class MoveHistoryTest(TestCase):
         for events in [[], [dict(self.action, date="2025-01-01T00:00:00Z")]]:
             with self.assertRaises(TemporaryReadError):
                 self.lookup(lambda _: dict(activities=events, hasMore=False))
-        for change in [dict(listBefore={"id": "other"}), dict(listAfter={"id": "wrong"}),
+        for change in [dict(listBefore={"id": self.board.ari("list", "f"*24)}), dict(listAfter={"id": "wrong"}),
                        dict(date="2025-02-01T00:00:35Z")]:
             with self.assertRaises(ReadError):
                 self.lookup(lambda _: dict(activities=[dict(self.action, **change), self.action]))

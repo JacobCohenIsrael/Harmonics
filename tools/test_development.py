@@ -10,6 +10,7 @@ from unittest import TestCase, mock
 from uuid import uuid4
 import zlib
 
+from trello_board import TrelloBoard
 from board_connections import ReadError
 import development as dev
 import development_shift as host
@@ -165,9 +166,8 @@ class DevelopmentTests(TestCase):
                  route=route,lists={k:str(i)*24 for i,k in enumerate(names)}, title="Title",description="Details",
                  issued=now.isoformat(),expires=(now+timedelta(minutes=15)).isoformat(),brief="edit",capture="sample")
         scope = p["board"],p["workspace"]
-        settings=dict(HARMONICS_TRELLO_BOARD_ID=scope[0],HARMONICS_TRELLO_WORKSPACE_ID=scope[1],
-                      HARMONICS_TRELLO_CONNECTION="mcp")
-        for target, value in (("development_shift.private_file",p),("project.load_project",[settings]),
+        board=TrelloBoard(dict(board_id=scope[0],workspace_id=scope[1]),"mcp")
+        for target, value in (("development_shift.private_file",p),("project.load_project",board),
                               ("trello_read.running_scope",scope)):
             self.enterContext(mock.patch(target,return_value=value))
         self.enterContext(mock.patch("project.HOME",self.tmp))
@@ -175,8 +175,8 @@ class DevelopmentTests(TestCase):
         self.enterContext(mock.patch("builtins.print"))
         current = [1]
         def snapshot(self):
-            return dict(lists=[dict(id=v,name=k) for k,v in p["lists"].items()],
-                        cards=[dict(id=p["card"],name="Title",idList=str(current[0])*24,shortLink="Ticket01")])
+            return dict(id=p["board"],name="Board",stages=[dict(id=v,name=k) for k,v in p["lists"].items()],
+                        tickets=[dict(id=p["card"],title="Title",stage=str(current[0])*24,identifier="Ticket01")])
         def plan(sample, stop):
             n = current[0]
             work = len(sample["reports"]) < n-1
@@ -186,7 +186,7 @@ class DevelopmentTests(TestCase):
                         actor=["","Coordinator",*(s["worker"] for s in sample["steps"]),"Human"][n],reports=reports)
         self.enterContext(mock.patch.object(host.Development,"fetch",snapshot))
         self.enterContext(mock.patch("development_shift.decision_for",side_effect=plan))
-        self.enterContext(mock.patch.object(host.TrelloDrill, "move", lambda _, t: current.__setitem__(0,names.index(t))))
+        self.enterContext(mock.patch.object(host.BoardJob, "move", lambda _, t: current.__setitem__(0,names.index(t))))
         called = []
         def call(self, worker, task):
             called.append(worker)
@@ -197,9 +197,9 @@ class DevelopmentTests(TestCase):
             return host.Development("fixture",self.tmp/"stop")
         h=build()
         def read(args):
-            return dict(id=h.ari("card",p["card"]),listId=h.ari("list",str(current[0])*24),boardId=h.ari("board",p["board"]),
-                        name="Title",description="Details",closed=False,complete=False)
-        transport=self.enterContext(mock.patch("trello_drill.codex_apps"))
+            return dict(id=board.ari("card",p["card"]),listId=board.ari("list",str(current[0])*24),boardId=board.ari("board",p["board"]),
+                        name="Title",description="Details",closed=False,complete=False,comments=[])
+        transport=self.enterContext(mock.patch("trello_board.codex_apps"))
         transport.return_value.__enter__.return_value=read
         (h.folder/"baseline.xml").write_text(XML)
         (h.folder/"before.png").write_bytes(image([11,22,33]))

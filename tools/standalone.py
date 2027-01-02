@@ -21,12 +21,12 @@ import release_sync
 import automatic_draft
 import worker_roles
 import playtest_handoff as delivery
-from trello_drill import TrelloDrill
 import project
 import verification_renewal as renewal
 from stage_flow import utc
 from station_web import Dashboard, Panel
-from trello_drill import private_file
+from board_job import BoardJob, private_file
+from ticket_board import EARLIER, OPERATIONS, field
 import acceptance_checks
 import project_checks
 
@@ -37,12 +37,19 @@ def scope(info):
     checks = project_checks.adapter(project.HOME/"evidence", p)
     checks.station(info)
     accept = acceptance_checks.of(p)
+    ticket_board = project.load_project(p["project"])
+    ticket_board.needs(*OPERATIONS)
+    _, stages = ticket_board.bind(p)
+    ticket_board.check_id(field(info, "stage_id"))
+    ticket_board.identifier(field(info, "ticket_url"))
+    if "tester" in info or EARLIER["tester"] in info:
+        tester = field(info, "tester")
+        require(isinstance(tester, str), "Invalid tester")
+        ticket_board.check_member(tester)
     require("issued" not in p and "expires" not in p and
-            info["destination"] == "Ready to Merge" and info["list_id"] not in p["lists"].values() and
-            re.fullmatch("[0-9a-f]{24}", info["list_id"]) and
-            re.fullmatch(r"https://trello\.com/c/[A-Za-z0-9]+", info["card_url"]),
+            info["destination"] == "Ready to Merge" and field(info, "stage_id") not in stages.values(),
             "Invalid station policy")
-    return dict(title=p["title"], description=p["description"], card=info["card_url"],
+    return dict(title=p["title"], description=p["description"], card=field(info, "ticket_url"),
                 branch=p["branch"], board=info["board_name"], base=p["base"], repo=info["repo"],
                 target=info["base_branch"], worktree=p["worktree"], runtime=checks.runtime,
                 acceptance=[dict(id=r["id"], label=r["label"]) for r in accept.rows], playtest=checks.launch or "",
@@ -76,9 +83,9 @@ class Live(Acceptance):
         return meta, result
 
     def validate(self, source):
-        card = super().validate(source)
-        require(card["shortUrl"] == self.info["card_url"], "Card address changed")
-        return card
+        ticket = super().validate(source)
+        require(ticket["url"] == field(self.info, "ticket_url"), "Ticket address changed")
+        return ticket
 
     def propose(self):
         return self.checks.propose(self, super().propose)
@@ -92,16 +99,16 @@ class Live(Acceptance):
             self.allowed()
             try:
                 sample, plan = self.observe_board()
-                require(sample["ticket"] == self.info["card_url"].rsplit("/", 1)[-1], "Wrong workflow ticket")
+                require(sample["ticket"] == self.board.identifier(field(self.info, "ticket_url")), "Wrong workflow ticket")
                 if plan["status"] == "move":
                     self.validate(self.names[1])
                     self.ui.event("Ready detected", 1)
                     return
                 require(plan["status"] == "waiting" and plan["current"] == self.names[0], "Unexpected stage")
-                # The operator can move the card between reads. Wait on the board snapshot
+                # The operator can move the ticket between reads. Wait on the board snapshot
                 # and validate the complete ticket at Ready before any work.
                 delay = 30
-                self.ui.update(checked=utc(), message=f"Watching {self.names[0]} · move this card to {self.names[1]}")
+                self.ui.update(checked=utc(), message=f"Watching {self.names[0]} · move this ticket to {self.names[1]}")
             except (TemporaryReadError, subprocess.TimeoutExpired):
                 delay = min(300, 2*delay)
                 self.ui.event(f"Reader delayed · retrying in {delay}s")
@@ -168,7 +175,7 @@ class Live(Acceptance):
                 "Playtest materials are missing")
         delivery.verify_draft(self,self.s["draft"])
         delivery.confirm(self,self.validate(self.names[3]))
-        TrelloDrill.move(self,target)
+        BoardJob.move(self,target)
 
     def prepare_draft(self):
         ui,s = self.ui,self.s
@@ -181,15 +188,15 @@ class Live(Acceptance):
         for attempt in range(4):
             if s.get("release_sync"):
                 release_sync.finish(self)
-            ui.event("Preparing draft and Trello evidence",self.publication_step(),results=s["reports"])
+            ui.event(f"Preparing draft and {self.board.label} evidence",self.publication_step(),results=s["reports"])
             try:
                 preview = self.pr.preview()
-                ui.update(draft_body=preview["body"]+"\n\nTrello comment preview\n\n"+preview["handoff"],can_playtest=False)
+                ui.update(draft_body=preview["body"]+f"\n\n{self.board.label} comment preview\n\n"+preview["handoff"],can_playtest=False)
                 if not automatic_draft.authorize(self,"publish",dev.digest(preview),preview):
-                    ui.ask("Publish draft and share on Trello?", "Publish draft",
+                    ui.ask(f"Publish draft and share on {self.board.label}?", "Publish draft",
                            "Run repository checks, commit the reviewed patch, preserve the evidence in commit history, "
                            "push only the task branch and open one draft PR against " + self.pr.base[:12] +
-                           ". Post the PR and its private evidence links on this card before " + self.route["gate"] + ". No merge, release or build.", dev.digest(preview), "draft")
+                           ". Post the PR and its private evidence links on this ticket before " + self.route["gate"] + ". No merge, release or build.", dev.digest(preview), "draft")
                 ui.event("Verifying the release base and repository checks")
                 report = self.pr.publish(preview)
             except BaseAdvanced as change:
@@ -217,9 +224,9 @@ class Live(Acceptance):
         ui = self.ui
         ui.event("Verifying draft and evidence", self.publication_step(), results=self.s["reports"])
         delivery.deliver(self,report)
-        ui.event("Playtest materials confirmed on Trello",4,pr=report["url"],head=report["head"])
+        ui.event("Playtest materials confirmed on " + self.board.label,4,pr=report["url"],head=report["head"])
         args = SimpleNamespace(repo=self.info["repo"], number=report["number"], base=self.info["base_branch"],
-                               destination=self.info["destination"], list_id=self.info["list_id"],
+                               destination=self.info["destination"], stage_id=field(self.info, "stage_id"),
                                human=self.info["human"], checks=dict.fromkeys(self.accepts.ids, "pending"))
         preview = self.inspect(args)
         require(preview["head"] == report["head"], "Draft changed")
@@ -250,7 +257,7 @@ def operate(name, info, ui, resume_key=None, playtesting_key=None, renew_handoff
             activity = folder/"activity.json"
             if activity.exists():
                 previous = json.loads(activity.read_bytes())
-                if (previous.get("card") == info["card_url"] and previous.get("expires") == p["expires"]
+                if (previous.get("card") == field(info, "ticket_url") and previous.get("expires") == p["expires"]
                         and previous.get("branch") == info["job"]["branch"]):
                     ui.update(step=previous["step"], events=previous["events"])
             if resume_key is None and playtesting_key is None and auto_key is None:
@@ -258,10 +265,10 @@ def operate(name, info, ui, resume_key=None, playtesting_key=None, renew_handoff
                        "writes and worker calls require inspection and will not be repeated.", dev.digest([info,p]))
         else:
             require(dev.hashes(dev.Checkout(info["job"]).baseline()) == info["hashes"], "Baseline changed")
-            ui.ask("Start a 60-minute shift?", "Start shift", "Watch this card only. When it reaches " + info["job"]["route"]["trigger"] + ", " +
+            ui.ask("Start a 60-minute shift?", "Start shift", "Watch this ticket only. When it reaches " + info["job"]["route"]["trigger"] + ", " +
                    checks.start + ", move to development and let the assigned worker propose a patch without tools. "
                    "File edits, review, publishing and acceptance require separate decisions.", dev.digest(info), "start")
-        with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
+        with board_monitor.exclusive(project.board_lock()) as stop:
             require(private_file("stations", name) == info, "Profile changed")
             if renew_handoff:
                 require(playtesting_key and not ui.stop.is_set() and not stop.exists(), "Missing handoff renewal")
@@ -338,17 +345,17 @@ def main():
         return
     if args.preview_handoff:
         digest,state = renewal.handoff_preview(args.name,info,private_file("development",args.name))
-        print("Resume verified handoff",state["patch"],info["card_url"],"for 60 minutes")
+        print("Resume verified handoff",state["patch"],field(info,"ticket_url"),"for 60 minutes")
         print(digest)
         return
     if args.preview_renewal:
         digest, state = renewal.preview(args.name, info, private_file("development", args.name))
-        print("Verify saved patch", state["patch"], "for", info["card_url"], "for 60 minutes")
+        print("Verify saved patch", state["patch"], "for", field(info, "ticket_url"), "for 60 minutes")
         print(digest)
         return
     folder = project.HOME/"evidence"/args.name
     with Dashboard(args.port, ui) as server:
-        # Local OS account is the trust boundary. The capability never reaches Docker or Trello.
+        # Local OS account is the trust boundary. The capability never reaches Docker or the board.
         folder.mkdir(mode=0o700, exist_ok=True, parents=True)
         launch = folder/"launch.url.txt"
         url = server.origin + "/#" + server.token

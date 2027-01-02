@@ -1,4 +1,4 @@
-"""One accepted card, one verified PR, one terminal Trello move."""
+"""One accepted ticket, one verified PR, one terminal board move."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -10,12 +10,13 @@ import sys
 import acceptance_checks
 import board_monitor
 from board_connections import ReadError, TemporaryReadError, require
+from board_job import BoardJob
 import development as dev
 import github_review
 import project
 from review_ready import AcceptedHandoff, FeedbackChanged
 from stage_flow import Journal, utc
-from trello_drill import TrelloDrill
+from ticket_board import field
 
 
 def sha(value):
@@ -82,9 +83,9 @@ class ReleaseChanged(ReadError):
 class MergeMonitor(AcceptedHandoff):
     def __init__(self,name,stop,done_id):
         super().__init__(name,stop)
-        require(re.fullmatch("[a-f0-9]{24}",done_id) and done_id not in self.grant["lists"].values(),
-                "Invalid Done list")
-        self.grant["lists"]["Done"] = done_id
+        self.board.check_id(done_id)
+        require("Done" not in self.stages and done_id not in self.stages.values(), "Invalid Done stage")
+        self.stages["Done"] = done_id
         report, v, ready = self.s["draft"], self.verdict, self.s["review_ready"]
         require(ready.get("confirmed") and ready["head"] == v["head"] and ready["url"] == v["pr"]
                 and self.s["patch"] == v["patch"] == self.s["reviewed"]["patch"]
@@ -99,8 +100,9 @@ class MergeMonitor(AcceptedHandoff):
         require(ready["scope"] == dev.digest([self.s["binding"],v,live["node_id"]]),
                 "PR or reviewed verdict changed")
         self.bound = dict(repo=self.pr.repo,number=number,url=v["pr"],node=live["node_id"],head=sha(v["head"]),
-                          branch=self.pr.source,target=self.pr.target,card=self.info["card_url"],
-                          board=self.p["board"],card_id=self.p["card"],source_list=v["list_id"],done=done_id,
+                          branch=self.pr.source,target=self.pr.target,card=field(self.info,"ticket_url"),
+                          board=self.p["board"] if "board" in self.p else self.p["scope"],
+                          card_id=self.ticket,source_list=field(v,"stage_id"),done=done_id,
                           accepted=self.s["accepted"],review_ready=ready["scope"])
         check_pr(self.bound,live)
         self.key = dev.digest(["watch-merge-v1",self.bound])
@@ -130,17 +132,15 @@ class MergeMonitor(AcceptedHandoff):
 
     def board_stage(self):
         snap = self.fetch()
-        labels = {x["id"]:x["name"] for x in snap["lists"]}
-        for label in (self.verdict["destination"],"Done"):
-            require(labels.get(self.list_id(label)) == label and list(labels.values()).count(label)==1,
-                    "Board columns changed")
-        cards = [c for c in snap["cards"] if c["id"] == self.bound["card_id"]]
-        require(len(cards)==1, "Missing or ambiguous source card")
-        stage = labels[cards[0]["idList"]]
-        require(stage in (self.verdict["destination"],"Done"), "Unexpected card stage")
-        # Trello can set the completion flag when a card enters Done.
-        card = TrelloDrill.validate(self,stage) if stage == "Done" else self.validate(stage)
-        require(card["shortUrl"] == self.bound["card"], "Card address changed")
+        ends = {label:self.stage_id(label) for label in (self.verdict["destination"],"Done")}
+        require(self.mapped(snap,ends), "Board stages changed")
+        item = self.find(snap)
+        require(item, "Missing or ambiguous source ticket")
+        stage = next((label for label,key in ends.items() if key == item["stage"]),None)
+        require(stage, "Unexpected ticket stage")
+        # A board can set the completion flag when a ticket enters Done.
+        ticket = BoardJob.validate(self,stage) if stage == "Done" else self.validate(stage)
+        require(ticket["url"] == self.bound["card"], "Ticket address changed")
         return stage
 
     def target(self):
@@ -153,7 +153,7 @@ class MergeMonitor(AcceptedHandoff):
         current = self.board_stage()
         pr = self.pr.api(self.path)
         merge = check_pr(self.bound,pr)
-        require(merge or current != "Done", "Card in Done without verified merge")
+        require(merge or current != "Done", "Ticket in Done without verified merge")
         base = sha(self.target()["commit"]["sha"])
         permit = dev.digest(["normal-merge-v1",self.key,base,allow_empty])
         if self.record.get("hold"):
@@ -162,7 +162,7 @@ class MergeMonitor(AcceptedHandoff):
         if use_review:
             key = self.review_key(allow_empty)
             require(not merge and base == self.release, "Expected the accepted release tip")
-            self.check_card()
+            self.check_ticket()
             return dict(self.bound, watch=key, stage=current, base=base, github_review=self.rule,
                         allow_empty=allow_empty, review=self.read_approval())
         return dict(self.bound,watch=self.key,stage=current,merge=merge,base=base,
@@ -172,7 +172,7 @@ class MergeMonitor(AcceptedHandoff):
         if getattr(self, "rule", None):
             require(self.use_review and review, "A native GitHub approval is required")
         require(not self.record.get("merge_attempt"), "Merge already attempted")
-        self.check_card()
+        self.check_ticket()
         require(self.board_stage() == self.verdict["destination"],"Card left Ready to Merge")
         repo = self.pr.api()
         view = json.loads(self.pr.run("gh","pr","view",self.bound["url"],"--json",
@@ -192,7 +192,7 @@ class MergeMonitor(AcceptedHandoff):
             if self.read_approval() != review:
                 return
         # Fetching checks and reviews can take long enough for a new comment or push.
-        self.check_card()
+        self.check_ticket()
         if sha(self.target()["commit"]["sha"]) != base:
             raise ReleaseChanged("Release tip changed during merge checks")
         self.allowed()
@@ -219,7 +219,7 @@ class MergeMonitor(AcceptedHandoff):
         stage = self.board_stage()
         self.confirm(merge)
         if stage != "Done":
-            require(not self.record["pending"],"Unconfirmed board move. Inspect Trello before retrying")
+            require(not self.record["pending"],"Unconfirmed board move. Inspect the board before retrying")
             self.validate(self.verdict["destination"])
             self.record["pending"] = dict(requested=utc(),commit=merge)
             self.log.save()
@@ -227,7 +227,7 @@ class MergeMonitor(AcceptedHandoff):
                 self.move("Done")
             except (TemporaryReadError,subprocess.TimeoutExpired,queue.Empty):
                 pass
-            require(self.board_stage()=="Done","Unconfirmed board move. Inspect Trello")
+            require(self.board_stage()=="Done","Unconfirmed board move. Inspect the board")
         self.record.update(completed=utc(),status="done",move=self.record["pending"],pending=None)
         self.log.save()
         print(utc(),"Done confirmed",self.bound["card"],merge,flush=True)
@@ -264,7 +264,7 @@ class MergeMonitor(AcceptedHandoff):
     def watch(self,key,permit,allow_empty, use_review=False):
         require(not (permit and getattr(self, "rule", None)), "Local grants disabled for GitHub review jobs")
         require(key == (self.review_key(allow_empty) if use_review else self.key),
-                "Different PR, card, release or review policy")
+                "Different PR, ticket, release or review policy")
         self.use_review = use_review
         if self.record.get("completed"):
             return
@@ -292,7 +292,7 @@ class MergeMonitor(AcceptedHandoff):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("name")
-    cli.add_argument("--done-list",required=True)
+    cli.add_argument("--done-stage","--done-list",required=True,help="Provider ID of the Done stage")
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preview",action="store_true")
     mode.add_argument("--watch")
@@ -304,10 +304,10 @@ def main():
     args = cli.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+",args.name) and not (args.preview and args.approve_merge),
             "Invalid monitor arguments")
-    stop = project.HOME/"trello-reader"/"stop"
+    stop = project.board_lock()/"stop"
     require(not stop.exists(),"Stop requested")
     with board_monitor.exclusive(project.HOME/"evidence"/args.name/"merge-lock"):
-        job = MergeMonitor(args.name,stop,args.done_list)
+        job = MergeMonitor(args.name,stop,args.done_stage)
         if args.preview:
             print(json.dumps(job.preview(args.allow_no_checks, args.github_review)),flush=True)
         else:

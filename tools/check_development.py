@@ -12,6 +12,7 @@ import development as dev
 from development_shift import Development, deadline, grant_key
 import project
 from stage_flow import utc
+from trello_board import TrelloBoard
 import worker_roles
 
 
@@ -62,6 +63,7 @@ class Demo(Development):
         self.current, self.container = "Ready", container
         self.binding = dev.digest(policy)
         self.name = folder.name
+        self.board = TrelloBoard(dict(board_id=policy["board"], workspace_id=policy["workspace"]), "mcp")
         self.configure(policy, folder)
 
     def allowed(self):
@@ -76,12 +78,12 @@ class Demo(Development):
     def fetch(self):
         p = self.p
         return dict(name="Example", id=p["board"], captured_at=utc(),
-                    lists=[dict(name=k, id=v) for k, v in p["lists"].items()],
-                    cards=[dict(id=p["card"], name=p["title"], shortLink="Demo0001", closed=False,
-                                idBoard=p["board"], idList=p["lists"][self.current])])
+                    stages=[dict(name=k, id=v) for k, v in self.stages.items()],
+                    tickets=[dict(id=self.ticket, identifier="Demo0001", title=p["title"],
+                                  stage=self.stages[self.current])])
 
     def decision(self, snap, sample):
-        plan = decide(self.container, dict(snap, simulation=sample))
+        plan = decide(self.container, self.board.payload(snap, sample))
         print(plan["current"], plan["status"], plan.get("actor"), flush=True)
         return plan
 

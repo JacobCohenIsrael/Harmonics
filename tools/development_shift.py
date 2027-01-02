@@ -13,10 +13,10 @@ import development as dev
 import project
 import worker_roles
 import project_checks
-import trello_read as reader
 from board_connections import ReadError, require
+from board_job import BoardJob, decision_for, private_file
 from stage_flow import Handoffs, Journal, route_names, utc
-from trello_drill import TrelloDrill, decision_for, private_file
+from ticket_board import OPERATIONS
 
 
 def deadline(stamp):
@@ -46,26 +46,24 @@ def consume(journal, op, expected, given):
     journal.save()
 
 
-class Development(TrelloDrill):
-    """One bounded shift. The private job owns paths and instructions. Trello is the status surface."""
+class Development(BoardJob):
+    """One bounded shift. The private job owns paths and instructions. The board is the status surface."""
 
     def __init__(self, name, stop):
         self.stop, self.name = stop, name
         self.p = p = private_file("development", name)
-        settings, *_ = project.load_project(p["project"])
-        self.scope = settings["HARMONICS_TRELLO_BOARD_ID"], settings["HARMONICS_TRELLO_WORKSPACE_ID"]
-        require(settings["HARMONICS_TRELLO_CONNECTION"] == "mcp" and
-                self.scope == (p["board"], p["workspace"]), "Wrong project or connection")
+        self.board = project.load_project(p["project"])
+        # A job uses every operation by the time it reaches acceptance. Find out before any work starts.
+        self.board.needs(*OPERATIONS)
         self.configure(p, project.HOME / "evidence" / name)
 
     def configure(self, p, folder):
         self.p = self.grant = p
+        self.ticket, self.stages = self.board.bind(p)
         self.workers = worker_roles.resolve(p)
         self.route = worker_roles.route_for(p, self.workers)
         self.names = route_names(self.route)
-        require(set(self.names) == set(p["lists"]) and len(set(p["lists"].values())) == 5 and
-                all(re.fullmatch("[a-f0-9]{24}", i) for i in [p["card"], *p["lists"].values()]),
-                "Unexpected development workflow")
+        require(set(self.names) == set(self.stages) and len(self.stages) == 5, "Unexpected development workflow")
         require(0 < datetime.fromisoformat(p["expires"]).timestamp() -
                 datetime.fromisoformat(p["issued"]).timestamp() <= 3600, "Invalid shift duration")
         acceptance_checks.of(p)
@@ -86,23 +84,21 @@ class Development(TrelloDrill):
         require(not self.stop.exists() and not self.s["halted"] and deadline(self.p["issued"]) <= 0 and
                 deadline(self.p["expires"]) > 0 and not (self.folder / "revoked").exists(),
                 "Shift expired, revoked, halted or stopped")
-        require(private_file("development", self.name) == self.p and reader.running_scope() == self.scope,
+        require(private_file("development", self.name) == self.p and self.board.watched(),
                 "Private job or board scope changed")
 
     def decision(self, snap, sample):
-        reader.deliver("mcp", *self.scope, False, dict(snap, simulation=sample))
+        self.board.deliver(snap, sample)
         return decision_for(sample, self.stop)
 
     def observe_board(self):
         self.allowed()
         snap = self.fetch()
-        columns = {x["id"]: x["name"] for x in snap["lists"]}
-        require(all(columns.get(i) == stage and list(columns.values()).count(stage) == 1
-                    for stage, i in self.p["lists"].items()), "Board route changed")
-        item = next((x for x in snap["cards"] if x["id"] == self.p["card"]), None)
-        require(item and item["name"] == self.p["title"], "Source missing or changed")
-        current = columns[item["idList"]]
-        sample = self.flow.observe(item["shortLink"], current)
+        require(self.mapped(snap, self.stages), "Board route changed")
+        item = self.find(snap)
+        require(item and item["title"] == self.p["title"], "Source missing or changed")
+        current = next(s["name"] for s in snap["stages"] if s["id"] == item["stage"])
+        sample = self.flow.observe(item["identifier"], current)
         require(not self.s["halted"], "Unexpected stage or pending move")
         plan = self.decision(snap, sample)
         require(plan["ticket"] == sample["ticket"] and plan["current"] == current and
@@ -111,15 +107,15 @@ class Development(TrelloDrill):
         return sample, plan
 
     def validate(self, source):
-        card = super().validate(source)
-        require(card["complete"] is False, "Source already completed")
-        return card
+        ticket = super().validate(source)
+        require(ticket["complete"] is False, "Source already completed")
+        return ticket
 
     def transition(self):
         sample, plan = self.observe_board()
         require(plan["status"] == "move", "Coordinator has not requested this move")
         self.flow.apply(sample, plan, self.validate, self.move)
-        # No resend on uncertainty. Persist the observed list before another session.
+        # No resend on uncertainty. Persist the observed stage before another session.
         sample, plan = self.observe_board()
         require(plan["status"] == ("human" if self.flow.complete else "work"), "Handoff not confirmed")
         return sample, plan
@@ -262,11 +258,11 @@ def main():
     parser.add_argument("name")
     parser.add_argument("operation", choices=("implement", "apply", "review", "handoff"))
     parser.add_argument("--approve", help="Single-use digest from local preview")
-    parser.add_argument("--queue", action="store_true", help="Preview in the holding list without dispatch")
+    parser.add_argument("--queue", action="store_true", help="Preview in the holding stage without dispatch")
     parser.add_argument("--watch", action="store_true", help="Wait for the trigger with a single local implementation grant")
     args = parser.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+", args.name), "Invalid job name")
-    with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
+    with board_monitor.exclusive(project.board_lock()) as stop:
         shift = Development(args.name, stop)
         if args.watch:
             require(args.operation == "implement" and args.approve and not args.queue, "Implementation grant required")

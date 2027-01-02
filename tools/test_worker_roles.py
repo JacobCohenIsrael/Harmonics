@@ -354,7 +354,9 @@ class Verification(TestCase):
         policy.update(issued="2026-01-01T10:00:00Z", expires="2026-01-01T10:30:00Z")
         with mock.patch("development_shift.dev.Checkout") as checkout:
             with self.assertRaisesRegex(ReadError, "List the acceptance checks"):
-                object.__new__(Development).configure(policy, self.folder)
+                shift = object.__new__(Development)
+                shift.board = mock.Mock(bind=lambda p: (p["card"], p["lists"]))
+                shift.configure(policy, self.folder)
             checkout.assert_not_called()
 
     def docker(self, output=b"[2]", status=0, context=b"unix:///var/run/docker.sock", left=b""):

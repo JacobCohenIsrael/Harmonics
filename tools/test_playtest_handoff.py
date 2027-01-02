@@ -6,6 +6,7 @@ from board_connections import ReadError, TemporaryReadError
 import playtest_handoff as pt
 import project_checks
 from station_web import Panel
+from trello_board import TrelloBoard
 
 
 class PlaytestDeliveryTests(TestCase):
@@ -14,7 +15,7 @@ class PlaytestDeliveryTests(TestCase):
         self.tester="ari:cloud:trello::user/"+"b"*24
         self.comments=[]
         self.report=dict(number=19,head="1"*40,images="2"*40)
-        self.job=mock.Mock(info=dict(summary="Preview",tester_ari=self.tester),
+        self.job=mock.Mock(info=dict(summary="Preview",tester=self.tester),
                            p=dict(capture="Matched pair"),route=dict(gate="Test"),
                            s=dict(draft=self.report,verified=dict(tests=dict(count=5))))
         self.job.checks=project_checks.adapter(None,self.job.p)
@@ -22,7 +23,8 @@ class PlaytestDeliveryTests(TestCase):
         self.job.pr.dir="history/test"
         self.job.flow.complete=True
         self.job.validate.side_effect=lambda _:dict(comments=self.comments)
-        self.enterContext(mock.patch.object(pt,"identity",return_value=self.actor))
+        self.job.board=TrelloBoard(dict(board_id="a"*24,workspace_id="b"*24),"mcp")
+        self.enterContext(mock.patch.object(TrelloBoard,"member",return_value=self.actor))
         self.enterContext(mock.patch.object(pt,"verify_draft"))
         self.send=self.enterContext(mock.patch.object(pt,"post",side_effect=self.post))
 

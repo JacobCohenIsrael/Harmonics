@@ -105,6 +105,7 @@ class HandoffTests(TestCase):
         import time
         job=mock.Mock(names=["Backlog","Ready"], info={"card_url":"https://trello.com/c/ABcd1234"})
         job.ui.deadline=time.time()+80
+        job.board.identifier.return_value="ABcd1234"
         job.observe_board.side_effect=[({"ticket":"ABcd1234"},{"status":"waiting","current":"Backlog"}),
                                        ({"ticket":"ABcd1234"},{"status":"move","current":"Ready"})]
         Live.watch(job)

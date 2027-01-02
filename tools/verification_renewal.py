@@ -7,7 +7,7 @@ import development as dev
 import project
 import project_checks
 from stage_flow import Journal, route_names
-from trello_drill import private_file
+from board_job import private_file
 
 
 def eligible(state, policy):

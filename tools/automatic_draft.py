@@ -4,8 +4,9 @@ import json
 from board_connections import require
 import development as dev
 from development_shift import deadline
+from board_job import private_file
+from ticket_board import field
 from stage_flow import Journal, utc
-from trello_drill import private_file
 import project
 import project_checks
 import worker_roles
@@ -14,7 +15,7 @@ import worker_roles
 def scope(name, info, p, state):
     base = state.get("release_sync",{}).get("head",p["base"])
     return dict(operation="review-then-private-draft-v1", job=name, config=dev.digest(info),
-                profile=dev.digest(p), card=p["card"], repository=info["repo"], target=info["base_branch"],
+                profile=dev.digest(p), card=field(p,"ticket"), repository=info["repo"], target=info["base_branch"],
                 base=base, branch=p["branch"], reviewer=worker_roles.resolve(p)[1], patch=state["patch"],
                 serialized=state.get("serialized"), source=state["updated"], evidence=state["verified"],
                 expires=p["expires"])
@@ -57,7 +58,7 @@ def arm(job, approval):
     job.auto_scope = bound
     job.s["automatic_draft"] = dict(checkpoint=key,scope=dev.digest(bound),armed=utc())
     job.j.save()
-    job.ui.event("Authorized once · independent review then private draft and Trello evidence", mode="working")
+    job.ui.event(f"Authorized once · independent review then private draft and {job.board.label} evidence", mode="working")
 
 
 def authorize(job, kind, key, preview=None):

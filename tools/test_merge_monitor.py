@@ -20,7 +20,7 @@ class MergeTest(TestCase):
         m = self.m = object.__new__(mm.MergeMonitor)
         m.bound, m.path, m.key = self.scope,"/pulls/8","key"
         m.record, m.log = dict(pending=None), mock.Mock()
-        m.allowed, m.check_card, m.validate, m.move = mock.Mock(),mock.Mock(),mock.Mock(),mock.Mock()
+        m.allowed, m.check_ticket, m.validate, m.move = mock.Mock(),mock.Mock(),mock.Mock(),mock.Mock()
         m.verdict = dict(destination="Ready to Merge")
         m.board_stage = mock.Mock(return_value="Ready to Merge")
         m.pr = mock.Mock(slug="repos/org/repo")
@@ -73,7 +73,7 @@ class MergeTest(TestCase):
             self.m.tick()
         self.m.move.assert_not_called()
 
-    def test_uncertain_trello_write_is_read_back_never_retried(self):
+    def test_uncertain_board_write_is_read_back_never_retried(self):
         self.merged()
         self.m.move.side_effect=TemporaryReadError("lost")
         for _ in range(2):

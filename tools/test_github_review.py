@@ -13,6 +13,9 @@ import github_app as app
 import github_review as gate
 from pilot_pr import Draft
 from review_ready import AcceptedHandoff, FeedbackChanged
+from trello_board import TrelloBoard
+
+BOARD = TrelloBoard(dict(board_id="a"*24, workspace_id="b"*24), "mcp")
 import development as dev
 from playtest_monitor import follow_key
 import test_merge_monitor
@@ -98,7 +101,7 @@ class NativeReview(TestCase):
     def assert_manual_merge_only(self):
         self.job.tick()
         self.assertEqual(self.job.record["status"], "waiting for manual merge")
-        self.job.check_card.side_effect = None
+        self.job.check_ticket.side_effect = None
         self.fixture.branch["commit"]["sha"] = "b"*40
         self.job.tick()
         self.assertTrue(self.job.preview(False)["observe_only"])
@@ -115,7 +118,7 @@ class NativeReview(TestCase):
         self.assert_manual_merge_only()
 
     def test_changed_feedback_preserves_manual_merge_monitoring(self):
-        self.job.check_card.side_effect = [None, FeedbackChanged("New tester comment")]
+        self.job.check_ticket.side_effect = [None, FeedbackChanged("New tester comment")]
         self.assert_manual_merge_only()
 
     def test_release_drift_during_checks_preserves_monitoring(self):
@@ -128,7 +131,7 @@ class NativeReview(TestCase):
         m = self.job
         m.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         m.info, m.p = dict(card_url="card"), {}
-        m.validate.return_value = dict(shortUrl="card")
+        m.validate.return_value = dict(url="card")
         m.s.update(delivery={}, reviewed={}, accepted="accepted")
         items = [dict(id="first", text="Approved")]
         key = dev.digest(["playtest-monitor-v1", m.info, m.p, {}, m.s["draft"], "anchor", {}, {}, False])
@@ -139,14 +142,14 @@ class NativeReview(TestCase):
         path = m.folder/"playtest-monitor.json"
         path.write_text(json.dumps(receipt))
         with mock.patch("review_ready.delivery.eligible", return_value=items):
-            AcceptedHandoff.check_card(m)
+            AcceptedHandoff.check_ticket(m)
             items.append(dict(id="second", text="Please wait"))
             with self.assertRaises(FeedbackChanged):
-                AcceptedHandoff.check_card(m)
+                AcceptedHandoff.check_ticket(m)
             receipt["decision"]["digest"] = "invalid"
             path.write_text(json.dumps(receipt))
             with self.assertRaisesRegex(ReadError, "receipt changed"):
-                AcceptedHandoff.check_card(m)
+                AcceptedHandoff.check_ticket(m)
 
     def test_check_failure_and_empty_check_policy(self):
         self.fixture.view["statusCheckRollup"] = [dict(state="FAILURE",context="ci")]
@@ -160,7 +163,7 @@ class NativeReview(TestCase):
 
     def test_follow_requires_separate_scoped_opt_in(self):
         job = SimpleNamespace(info=dict(INFO,list_id="a"*24),receipt=self.job.s["draft"],watch_key="base",
-                              p=dict(lists={"Ready":"b"*24}))
+                              stages={"Ready":"b"*24},board=BOARD)
         self.assertEqual(follow_key(job,None,False),"base")
         self.assertNotEqual(follow_key(job,"f"*24,False),follow_key(job,"f"*24,True))
         self.assertNotEqual(follow_key(job,"f"*24,False),"base")

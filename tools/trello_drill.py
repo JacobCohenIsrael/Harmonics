@@ -78,8 +78,8 @@ def config(name, clock=False):
     fields = {"board", "workspace", "card", "title", "description", "lists", "expires"}
     if clock:
         fields.add("exercise")
-        require(grant.get("exercise") == "clock-v1" and
-                tuple(step["worker"] for step in route["steps"]) == clock_workers.ACTORS, "Wrong worker grant")
+        require(grant.get("exercise") == "clock-v1", "Wrong worker grant")
+        clock_workers.order(route["steps"])
     require(set(grant) == fields,
             "Unexpected grant fields")
     require((board, workspace) == (grant["board"], grant["workspace"]), "Grant scope mismatch")
@@ -111,7 +111,8 @@ class TrelloDrill:
         self.allowed()
         remaining = (self.expires - datetime.now(timezone.utc)).total_seconds()
         require(remaining > 15, "Insufficient time for a worker")
-        return clock_workers.execute(index, reports, timeout=min(75, remaining - 5))
+        return clock_workers.execute(index, reports, timeout=min(75, remaining - 5),
+                                     actors=clock_workers.order(self.route["steps"]))
 
     def ari(self, kind, value):
         return f"ari:cloud:trello::{kind}/workspace/{self.scope[1]}/{value}"

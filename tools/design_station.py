@@ -79,6 +79,7 @@ class Study:
         self.check()
         with (self.folder/"design-start.json").open("x") as f:
             json.dump(dict(started=utc(),scope=scope),f)
+        # Studies saved before the provider field existed were approved for Codex.
         meta,answer=dev.session(self.p.get("provider", "codex"),self.p["profile"],self.p["brief"],210)
         dev.atomic(self.folder/"proposal.json",json.dumps(dict(meta=meta,scope=scope,options=answer)).encode())
         validate(answer)

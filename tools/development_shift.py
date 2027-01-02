@@ -174,11 +174,12 @@ class Development(TrelloDrill):
         dev.atomic(self.folder/"review.json", json.dumps(answer, indent=2).encode())
         require(answer == {"verdict": "pass", "findings": []}, "Review did not pass. Inspect private findings.")
         self.s["reviewed"] = self.approved
-        return dict(meta, result="pass", summary="Independent review · " + self.s["patch"][:12])
+        return dict(meta, result="pass", summary=worker_roles.LABELS[meta["independence"]] +
+                    " · " + self.s["patch"][:12])
 
     def dispatch(self, role, task):
         worker = next(w for w in self.workers if w["role"] == role)
-        meta, result = self.call(worker["provider"], task)
+        meta, result = self.call(worker, task)
         require(all(meta.get(k) == worker[k] for k in ("actor", "model", "effort")) and meta.get("session"),
                 "Session does not match the approved worker")
         if role == "review":
@@ -186,13 +187,14 @@ class Development(TrelloDrill):
             require(all(author[k] == self.workers[0][k] for k in ("actor", "model", "effort"))
                     and meta["session"] != author["session"],
                     "Review needs a separate session for the assigned implementation")
+            meta = dict(meta, independence=worker_roles.independence(author, meta))
         return dict(meta, role=role), result
 
-    def call(self, provider, task):
+    def call(self, worker, task):
         self.allowed()
         remaining = deadline(self.p["expires"])
         require(remaining > 20, "Insufficient time for another worker")
-        return dev.session(provider, self.p[provider], task, min(300, remaining-5))
+        return dev.session(worker["provider"], worker, task, min(300, remaining-5))
 
     def propose(self):
         require("design" not in self.p, "Use the design station")
@@ -245,7 +247,7 @@ class Development(TrelloDrill):
         key = grant_key(self.p, self.s, op, self.approved)
         if not approval:
             print(json.dumps(dict(operation=op, digest=key, expires=self.p["expires"], workers=self.workers,
-                                  verification=dev.project_kind(self.p), inputs=self.approved),
+                                  independence=worker_roles.independence(*self.workers), verification=dev.project_kind(self.p), inputs=self.approved),
                              indent=2))
             return
         self.allowed()

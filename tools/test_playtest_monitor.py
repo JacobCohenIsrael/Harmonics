@@ -2,11 +2,14 @@
 import json
 from types import SimpleNamespace
 from unittest import TestCase, mock
+from uuid import uuid4
 
 import board_connections as conn
 import playtest_feedback as language
 import playtest_monitor as monitor
 import playtest_handoff as pt
+
+REAL_INTERPRET = language.interpret
 
 
 def response(**kw):
@@ -151,7 +154,7 @@ class MonitorTests(TestCase):
     def setUp(self):
         self.m = m = object.__new__(monitor.Monitor)
         m.key, m.armed, m.waiver = "key", True, True
-        m.p = dict(codex={})
+        m.p = dict(claude=dict(model="model-a",effort="low"))
         m.receipt = dict(head="a"*40)
         m.note = dict(author="tester")
         m.entry = dict(id="entry")
@@ -168,6 +171,29 @@ class MonitorTests(TestCase):
                                dict(sample="a",ticket="t",receipts=[],status=action,current="Test")))
         self.parse=self.enterContext(mock.patch.object(language,"interpret",return_value=(response(),{})))
         self.send=self.enterContext(mock.patch.object(pt,"post",side_effect=self.post))
+
+    def test_any_configured_profile_reads_feedback_with_the_same_checks(self):
+        answer = response(approval="Approved",editor="passed",editor_quote="I made this up")
+        for provider in ("claude", "codex"):
+            profile = dict(name="reader",provider=provider,model="model-a",effort="low")
+            self.m.p = dict(profiles=[dict(profile,name="other",model="model-b"),profile],feedback_worker="reader")
+            self.assertEqual(monitor.worker_roles.feedback_reader(self.m.p),profile)
+            raw = (json.dumps(dict(type="result",subtype="success",is_error=False,permission_denials=[],num_turns=1,
+                                   session_id=str(uuid4()),modelUsage={"model-a":{"webSearchRequests":0}},
+                                   result=json.dumps(answer))) if provider == "claude" else
+                   "\n".join(map(json.dumps,[dict(type="thread.started",thread_id=str(uuid4())),
+                       dict(type="turn.started"),dict(type="item.completed",item=dict(type="agent_message",
+                       text=json.dumps(answer))),dict(type="turn.completed")])))
+            with mock.patch("worker_cli.invoke",return_value=raw) as invoke:
+                decision, meta = REAL_INTERPRET([dict(text="Approved")],None,profile,True)
+            args = invoke.call_args.args[0]
+            self.assertEqual(args[0],provider)
+            self.assertIn("--disable" if provider == "codex" else "--tools",args)
+            self.assertEqual(meta["provider"],provider)
+            self.assertEqual(decision,dict(intent="approve",editor="pending",device="pending"))
+        self.m.p = dict(self.m.p,feedback_worker="missing")
+        with self.assertRaises(conn.ReadError):
+            self.m.tick()
 
     def post(self,job,text):
         self.card["comments"].append(dict(author=dict(id="tester"),id="ack",text=text))

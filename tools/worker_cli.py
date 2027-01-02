@@ -4,12 +4,16 @@ import os
 import re
 import shutil
 import subprocess
+from uuid import UUID
 
 from board_connections import require, temporary_workspace
 
 KEEP = set("SYSTEMROOT WINDIR USERPROFILE HOME HOMEDRIVE HOMEPATH LOCALAPPDATA APPDATA PATH "
            "PATHEXT TEMP TMP TMPDIR USERNAME USER PROGRAMDATA PROGRAMFILES PROGRAMFILES(X86) "
            "COMSPEC LANG LC_ALL OS SYSTEMDRIVE".split())
+
+
+PROVIDERS = ("codex", "claude")
 
 
 def command(index, model, effort, system):
@@ -61,3 +65,13 @@ def claude_reply(output, pattern):
     require(re.fullmatch(pattern, model) and models[model]["webSearchRequests"] == 0,
             "Unexpected worker model or web access")
     return result["session_id"], model, json.loads(result["result"])
+
+
+def ask(profile, system, prompt, timeout):
+    """One tool-free session with exactly the approved model. Codex cannot report which model answered."""
+    require(profile["provider"] in PROVIDERS, "Unknown provider")
+    index, model = PROVIDERS.index(profile["provider"]), profile["model"]
+    output = invoke(command(index, model, profile["effort"], system), prompt, timeout)
+    session, used, answer = claude_reply(output, re.escape(model)) if index else codex_reply(output, model)
+    return dict(session=str(UUID(session)), model=used, effort=profile["effort"],
+                basis="reported" if index else "requested"), answer

@@ -12,6 +12,7 @@ import development as dev
 import playtest_feedback as feedback
 import playtest_handoff as delivery
 import trello_read as reader
+import worker_roles
 from board_connections import ReadError, TemporaryReadError, require
 from development_accept import Acceptance
 from development_shift import grant_key
@@ -130,6 +131,7 @@ class Monitor(Acceptance):
                 delivery.USER.fullmatch(note["tester"]) and (not waiver or note["tester"] == note["author"]),
                 "Unexpected tester or unavailable waiver authority")
         self.waiver = waiver
+        worker_roles.feedback_reader(self.p)
         self.receipt = s["draft"]
         path = self.folder/"playtest-monitor.json"
         anchor = original_release(path, self.pr.base, original)
@@ -268,7 +270,7 @@ class Monitor(Acceptance):
             require([dev.digest(i) for i in items[:len(previous["hashes"])]] == previous["hashes"],
                     "Previously read feedback was edited or deleted")
         require(self.gate_entry() == self.entry, "Playtesting was restarted")
-        verdict, model = feedback.interpret(items,previous.get("text"),self.p["codex"],self.waiver)
+        verdict, model = feedback.interpret(items,previous.get("text"),worker_roles.feedback_reader(self.p),self.waiver)
         action, text = feedback.route(verdict, self.record.get("rework"))
         if not self.waiver:
             text = text.replace(", or do you explicitly waive Android testing for this revision","")
@@ -367,7 +369,8 @@ def main():
             job.pinned(items)
             print(json.dumps(dict(card=job.info["card_url"],pr=job.receipt["url"],head=job.receipt["head"],
                                   release=job.release,eligible=len(items),allow_waiver=job.waiver,
-                                  destination=job.info["destination"],qa_cases=job.qa_cases,key=key,
+                                  destination=job.info["destination"],
+                                  interpreter=worker_roles.feedback_reader(job.p),qa_cases=job.qa_cases,key=key,
                                   github_review=job.info.get("github_review") if done else None,
                                   done=done,allow_empty=args.allow_no_checks)))
         else:

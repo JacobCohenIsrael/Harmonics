@@ -59,6 +59,7 @@ def compilation_status(result, ground=None):
 
 def scope(info):
     p = info["job"]
+    workers = worker_roles.resolve(p)
     require(dev.project_kind(p) == "unity" and "issued" not in p and "expires" not in p and p.get("pipeline") is True and
             re.fullmatch(r"[\w.]+", info["filter"]) and
             all(t.startswith(info["filter"]+".") for t in p["tests"]) and
@@ -71,7 +72,7 @@ def scope(info):
                 target=info["base_branch"], worktree=p["worktree"], unity_mode="managed-batch",
                 stages=[p["route"]["queue"], p["route"]["trigger"],
                         *(s["stage"] for s in p["route"]["steps"]), p["route"]["gate"], info["destination"]],
-                operator=info["human"], workers=worker_roles.resolve(p), files=p["files"],
+                operator=info["human"], workers=workers, independence=worker_roles.LABELS[worker_roles.independence(*workers)], files=p["files"],
                 context=p["context"], brief=p["brief"], capture=p["capture"], station=info["station"])
 
 

@@ -57,6 +57,7 @@ function render(s){
     detail.append(node("strong",name+" · "+(i?"Review":"Implementation")),node("small",(actual?.model||profile.model)+" · "+profile.effort+" · "+(actual?.basis||"planned")));
     item.append(node("b",profile.provider==="claude"?"CL":"CX"),detail);return item;
   }));
+  put("independence",s.independence||"");
   el("feed").replaceChildren(...s.events.slice().reverse().map(ev=>{
     const li=document.createElement("li");li.append(node("time",ev.at.slice(11,19)),node("span",ev.text));return li;
   }));

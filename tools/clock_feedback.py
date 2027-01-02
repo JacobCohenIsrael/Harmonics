@@ -34,14 +34,14 @@ clarification. Use the closest matching listed label for variants of apostrophes
 """
 
 
-def interpret(messages, display, question, timeout):
+def interpret(messages, display, question, timeout, provider=0):
     require(clock.valid(display) and messages and len(messages) <= 6 and
             all(isinstance(t, str) and 0 < len(t) <= 800 for t in messages), "Invalid feedback context")
     context = {"samples_ms": clock.SAMPLES, "formats": clock.FORMATS, "expiry_labels": clock.LABELS,
                "current": display, "prior_question": QUESTIONS.get(question), "feedback": messages}
     session = None
     try:
-        session, _, answer = clock.codex_reply(clock.invoke(0, RULES + json.dumps(context), timeout))
+        session, _, answer = clock.parse(provider, clock.invoke(provider, RULES + json.dumps(context), timeout))
         session = str(UUID(session))
         if answer == {"action": "approve"}:
             return {"action": "approve", "session": session}

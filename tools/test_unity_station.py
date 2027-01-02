@@ -17,8 +17,9 @@ class NativeTests(TestCase):
         (root/"change.diff").write_bytes(b"example")
         self.shift = mock.Mock(folder=root, names=["Q", "Ready", "Work"], route={"gate": "Test"},
                                p=dict(pipeline=True, tests=["Class.method"], claude=dict(model="example",effort="medium"),
+                                      codex=dict(model="other",effort="medium"),
                                       route=dict(queue="Q",trigger="Ready",gate="Test",steps=[
-                                          dict(stage=stage, worker="Claude CLI") for stage in ("Work","Review")])),
+                                          dict(stage=stage, worker="Auto") for stage in ("Work","Review")])),
                                s=dict(applied=1, consumed=dict(apply={}), binding="fixture", updated=dev.hashes(SOURCE),
                                       original=dict(before=dev.png(root/"before.png")), patch=dev.digest("example")))
         self.shift.flow.events = [dict()]

@@ -129,6 +129,8 @@ class PythonCases:
         for role, worker in zip(("Implementation", "Independent review"), state["reports"], strict=True):
             require(worker["result"] == "pass", "Missing worker receipt")
             details = " · ".join([worker["model"], worker["effort"], worker["basis"]])
+            if worker.get("independence"):
+                details += " · " + worker["independence"]
             workers.append(f'<section>{role}<h2>{html.escape(worker["actor"])}</h2>'
                            f'{html.escape(details)}<br>{html.escape(worker["finished"].replace("+00:00", "Z"))}</section>')
         correct = 0

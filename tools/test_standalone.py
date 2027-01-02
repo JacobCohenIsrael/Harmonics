@@ -337,6 +337,9 @@ class StationTests(TestCase):
             except subprocess.CalledProcessError as exc:
                 raise ReadError(str((args,exc.stderr))) from exc
         self.enterContext(mock.patch("development_accept.subprocess.run",side_effect=fetch))
+        shared = dict(info,job=dict(p,codex=p["claude"]))
+        with self.assertRaisesRegex(ReadError,"two different models"):
+            scope(shared)
         ui=Panel(scope(info))
         if auto:
             ask = ui.ask
@@ -435,6 +438,9 @@ class StationTests(TestCase):
                     t.join(3)
             return
         self.assertEqual(ui.data["mode"],"complete",ui.data.get("message"))
+        self.assertEqual(ui.data["independence"], "Cross-provider review")
+        self.assertEqual(ui.data["results"][-1]["independence"], "cross-provider")
+        self.assertIn("review passed (cross-provider).", pr["body"])
         if reverse:
             self.assertEqual(calls, ["claude", "codex"])
             self.assertEqual([w["provider"] for w in ui.data["workers"]], calls)

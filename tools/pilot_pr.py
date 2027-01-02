@@ -99,13 +99,16 @@ class Draft:
         url = "https://github.com/" + self.repo + "/blob/" + commit + "/" + self.dir
         evidence = self.job.s["reviewed"]["evidence"]
         intro = "" if "design" in self.job.p else "**Workflow pilot only. Leave this draft unmerged.**\n\n"
+        # Receipts from before this label keep the text of their published draft.
+        relation = self.job.s["reports"][-1].get("independence")
+        relation = f" ({relation})" if relation else ""
         return (intro +
                 self.config["summary"] + "\n\n[Board task](" + self.config["card_url"] + ")\n\n"
                 "## Before and after\n\n" + self.job.p["capture"] + "\n\n"
                 "| Before | After |\n| --- | --- |\n| ![Before](" + url + "/before.png?raw=true) | "
                 "![After](" + url + "/after.png?raw=true) |\n\n## Verification\n\n"
                 f"- {evidence['tests']['count']} focused Unity Editor tests passed.\n"
-                "- Independent source review passed.\n"
+                "- Independent source review passed" + relation + ".\n"
                 f"- Base `{self.base[:12]}` · reviewed patch `{self.job.s['patch'][:12]}`.\n"
                 "- Human playtest results are recorded separately in the station journal.")
 

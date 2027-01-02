@@ -4,12 +4,15 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from board_connections import ReadError
+from check_development import example
 import development as dev
 from development_shift import Development, grant_key
+from pilot_pr import Draft
 import project_checks as checks
 import worker_roles as roles
 
@@ -22,13 +25,12 @@ def job(first="Claude CLI", second="Auto"):
 
 
 class Assignments(TestCase):
-    def test_auto_prefers_different_model_and_does_not_mutate_grant(self):
+    def test_auto_prefers_another_provider_and_does_not_mutate_grant(self):
         for first, second, expected in [
             ("Claude CLI", "Auto", ["claude", "codex"]),
             ("Auto", "Codex CLI", ["claude", "codex"]),
             ("Codex CLI", "Auto", ["codex", "claude"]),
             ("Auto", "Auto", ["codex", "claude"]),
-            ("Claude CLI", "Claude CLI", ["claude", "claude"]),
         ]:
             p = job(first, second)
             original = deepcopy(p)
@@ -44,19 +46,91 @@ class Assignments(TestCase):
             with self.assertRaises(ReadError):
                 roles.resolve(policy)
 
-    def test_same_model_requires_distinct_session(self):
+    def named(self, first, second, *rows):
+        p = job(first, second)
+        del p["claude"], p["codex"]
+        p["profiles"] = [dict(name=n, provider=v, model=m, effort="medium") for n, v, m in rows]
+        return p
+
+    def test_one_provider_can_review_itself_only_with_another_model(self):
+        large, small, other = ("large", "claude", "model-l"), ("small", "claude", "model-s"), ("other", "codex", "model-o")
+        for first, second, rows, expected, relation in [
+            ("Auto", "Auto", (large, small), ["model-l", "model-s"], "cross-model"),
+            ("Auto", "Auto", (small, large), ["model-s", "model-l"], "cross-model"),
+            ("small", "large", (large, small), ["model-s", "model-l"], "cross-model"),
+            ("Claude CLI", "Claude CLI", (large, small, other), ["model-l", "model-s"], "cross-model"),
+            ("Auto", "Auto", (large, small, other), ["model-l", "model-o"], "cross-provider"),
+            ("Auto", "small", (large, small, other), ["model-o", "model-s"], "cross-provider"),
+            ("other", "Auto", (other, large), ["model-o", "model-l"], "cross-provider"),
+        ]:
+            with self.subTest(first=first, second=second):
+                workers = roles.resolve(self.named(first, second, *rows))
+                self.assertEqual([w["model"] for w in workers], expected)
+                self.assertEqual(roles.independence(*workers), relation)
+
+    def test_same_model_is_refused_before_work(self):
+        single = job()
+        del single["codex"]
+        shared = job()
+        shared["codex"]["model"] = shared["claude"]["model"]
+        for policy in (single, shared, job("Claude CLI", "Claude CLI"),
+                       self.named("Auto", "Auto", ("one", "claude", "model-a"), ("two", "claude", "model-a")),
+                       self.named("Auto", "Auto", ("one", "claude", "model-a"), ("two", "claude", "model-a-20260101")),
+                       self.named("one", "one", ("one", "claude", "model-a"), ("two", "codex", "model-b"))):
+            with self.assertRaisesRegex(ReadError, "two different models"):
+                roles.resolve(policy)
+
+    def test_invalid_profile_lists_fail_closed(self):
+        row = ("one", "claude", "model-a")
+        for rows in ((row, row), (("one", "shell", "model-a"), row), (("Auto", "claude", "model-a"), row), ()):
+            with self.assertRaises(ReadError):
+                roles.resolve(self.named("Auto", "Auto", *rows))
+        with self.assertRaises(ReadError):
+            roles.resolve(dict(self.named("Auto", "Auto", row), codex=dict(model="model-b", effort="low")))
+
+    def test_draft_text_states_the_relation_and_keeps_earlier_drafts(self):
+        draft = Draft.__new__(Draft)
+        draft.repo, draft.dir, draft.base, draft.config = "org/app", "docs", "b"*40, dict(summary="S", card_url="U")
+        report = {}
+        draft.job = SimpleNamespace(p=dict(capture="C"), s=dict(patch="c"*64, reports=[{}, report],
+                                    reviewed=dict(evidence=dict(tests=dict(count=1)))))
+        before = draft.body("a"*40)
+        self.assertIn("- Independent source review passed.\n", before)
+        report["independence"] = "cross-model"
+        self.assertEqual(draft.body("a"*40), before.replace("review passed.", "review passed (cross-model)."))
+
+    def test_live_example_accepts_any_two_models(self):
+        for first, second in (("claude:model-a", "codex:model-b"), ("codex:model-b", "claude:model-a"),
+                              ("claude:model-a", "claude:model-c")):
+            with TemporaryDirectory() as temp:
+                workers = roles.resolve(example(Path(temp).resolve(), "image", first, second))
+            self.assertEqual([w["provider"]+":"+w["model"] for w in workers], [first, second])
+
+    def test_feedback_reader_uses_the_named_or_first_profile(self):
+        p = self.named("Auto", "Auto", ("one", "claude", "model-a"), ("two", "codex", "model-b"))
+        self.assertEqual(roles.feedback_reader(p)["name"], "one")
+        self.assertEqual(roles.feedback_reader(dict(p, feedback_worker="two"))["model"], "model-b")
+        self.assertEqual(roles.feedback_reader(dict(p, feedback_worker="Codex CLI"))["model"], "model-b")
+        # Jobs approved before profile lists sent comments to Codex. Keep that recipient.
+        self.assertEqual(roles.feedback_reader(job())["provider"], "codex")
+
+    def test_review_requires_another_model_and_session(self):
         p = job()
-        del p["codex"]
         h = object.__new__(Development)
         h.workers = roles.resolve(p)
         author = dict(h.workers[0], session="first")
         h.s = dict(implementation=author)
-        h.call = mock.Mock(return_value=(author, {}))
+        review = dict(h.workers[1], session="first")
+        h.call = mock.Mock(return_value=(review, {}))
         with self.assertRaisesRegex(ReadError, "separate session"):
             h.dispatch("review", {})
+        h.call.return_value = (dict(review, session="second"), {})
+        self.assertEqual(h.dispatch("review", {})[0]["independence"], "cross-provider")
+        self.assertEqual(h.call.call_args.args[0], h.workers[1])
         h.call.return_value = (dict(author, session="second"), {})
-        self.assertEqual(h.dispatch("review", {})[0]["role"], "review")
-        h.call.return_value = (dict(author, session="third", model="other"), {})
+        with self.assertRaisesRegex(ReadError, "approved worker"):
+            h.dispatch("review", {})
+        h.call.return_value = (dict(review, session="third", model="other"), {})
         with self.assertRaisesRegex(ReadError, "approved worker"):
             h.dispatch("review", {})
 

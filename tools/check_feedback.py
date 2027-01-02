@@ -25,9 +25,11 @@ class Exercise(FeedbackDrill):
         self.stop = directory / "stop"
         self.j = Journal(directory / "journal.json", self.permission)
         self.s = self.j.state
-        with patch.object(clock, "invoke", side_effect=[codex(), claude()]):
-            reports = [clock.execute(0, [], 1)]
-            reports.append(clock.execute(1, reports, 1))
+        actors = clock.order(route["steps"])
+        replies = [codex(), claude()] if actors == clock.ACTORS else [claude(None), codex(verdict="pass")]
+        with patch.object(clock, "invoke", side_effect=replies):
+            reports = [clock.execute(0, [], 1, actors=actors)]
+            reports.append(clock.execute(1, reports, 1, actors=actors))
         if "revision" not in self.s:
             baseline = dict(events=[dict(confirmed=utc()) for _ in range(3)], reports=reports, pending=None, halted=False)
             self.s.update(initial_state(baseline, "2025-01-01T00:00:00Z"))
@@ -72,18 +74,18 @@ class Exercise(FeedbackDrill):
         assert not self.s["halted"], self.s["phase"]
 
 
-def fixture(directory):
+def fixture(directory, actors=clock.ACTORS):
     examples = Path(__file__).resolve().parent.parent / "examples"
     route = json.loads((examples / "workflow.example.json").read_text())
     grant = json.loads((examples / "grant.example.json").read_text())
-    for step, actor in zip(route["steps"], clock.ACTORS, strict=True):
+    for step, actor in zip(route["steps"], actors, strict=True):
         step["worker"] = actor
     return Exercise(directory, grant, route)
 
 
-def main():
+def rehearse(actors):
     with TemporaryDirectory() as temp:
-        run = fixture(Path(temp))
+        run = fixture(Path(temp), actors)
         container = docker("run", "--rm", "-d", "--network", "none", "--read-only", "--cap-drop", "ALL",
                            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
                            "-e", "HARMONICS_TRELLO_BOARD_ID=" + run.scope[0],
@@ -95,16 +97,16 @@ def main():
                            dict(action="approve", session=None)]
         answers = [clock.render(ms, display) for ms in clock.SAMPLES]
         values = dict(values=answers, colors=display["colors"])
-        responses = [codex(), claude()]
         def invoke(index, prompt, timeout):
-            data = json.loads(responses[index].splitlines()[2] if not index else responses[index])
-            if not index:
-                data["item"]["text"] = json.dumps(values)
-                lines = responses[0].splitlines()
-                lines[2] = json.dumps(data)
-                return "\n".join(lines)
-            data["result"] = json.dumps(dict(values, verdict="pass"))
-            return json.dumps(data)
+            reviewing = clock.ACTORS[index] == actors[1]
+            answer = json.dumps(dict(values, verdict="pass") if reviewing else values)
+            if index:
+                return json.dumps(dict(json.loads(claude()), result=answer))
+            lines = codex().splitlines()
+            data = json.loads(lines[2])
+            data["item"]["text"] = answer
+            lines[2] = json.dumps(data)
+            return "\n".join(lines)
 
         plans = []
         def deliver(*args):
@@ -129,14 +131,21 @@ def main():
                 run.say("Looks good now")
                 run.poll()
                 assert classify.call_args.args[0] == ["Looks good now"]
+                assert classify.call_args.args[-1] == clock.ACTORS.index(actors[0])
+                assert tuple(r["actor"] for r in run.s["reports"]) == actors
                 assert run.s["revision"] == 2 and run.s["phase"] == "publishing"
                 assert plans[-1]["feedback"]["preview"][-1]["color"] == "#FF0000"
                 run.poll()
                 assert plans[-1]["status"] == "accepted" and jobs.call_count == 2
                 assert run.moves == ["Draft", "Proof", "Signoff", "Accepted"]
-                print("Verified clarification, rework, independent review, fresh approval and simulated PR.")
+                print(" then ".join(actors), "verified clarification, rework, independent review, fresh approval and simulated PR.")
         finally:
             docker("stop", "-t", "3", container)
+
+
+def main():
+    for actors in (clock.ACTORS, clock.ACTORS[::-1]):
+        rehearse(actors)
 
 
 if __name__ == "__main__":

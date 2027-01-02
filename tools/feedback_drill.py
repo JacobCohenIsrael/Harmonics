@@ -44,7 +44,7 @@ def preview(display):
 def initial_state(baseline, start):
     require(not baseline["halted"] and not baseline.get("inflight") and not baseline["pending"] and
             len(baseline["events"]) == 3 and len(baseline["reports"]) == 2 and
-            tuple(r["actor"] for r in baseline["reports"]) == clock_workers.ACTORS and
+            {r["actor"] for r in baseline["reports"]} == set(clock_workers.ACTORS) and
             all(r["result"] == "pass" and r["values"] == [clock_workers.expected(n) for n in clock_workers.SAMPLES]
                 for r in baseline["reports"]), "Requires a completed clock drill")
     return dict(events=baseline["events"], reports=baseline["reports"], revision=1, phase="waiting",
@@ -93,7 +93,12 @@ class FeedbackDrill(TrelloDrill):
         return min(75, remaining - 5)
 
     def run_worker(self, index, reports):
-        return clock_workers.execute(index, reports, self.timeout(), self.s["display"])
+        return clock_workers.execute(index, reports, self.timeout(), self.s["display"],
+                                     clock_workers.order(self.route["steps"]))
+
+    def interpreter(self):
+        """The first assigned worker also classifies feedback."""
+        return clock_workers.ACTORS.index(clock_workers.order(self.route["steps"])[0])
 
     def read_feedback(self):
         card = self.validate(self.gate)
@@ -151,7 +156,7 @@ class FeedbackDrill(TrelloDrill):
         if (len(fresh) > 6 or any(not m or len(m) > 800 for m in messages)):
             result = dict(action="clarify", question="invalid", session=None)
         else:
-            result = clock_feedback.interpret(messages, s["display"], s.get("question"), self.timeout())
+            result = clock_feedback.interpret(messages, s["display"], s.get("question"), self.timeout(), self.interpreter())
         _, confirmed = self.read_feedback()
         s["interpreting"] = False
         if fingerprint(confirmed) != fingerprint(items):
@@ -163,7 +168,7 @@ class FeedbackDrill(TrelloDrill):
         s.update(phase=phase, seen=[c["id"] for c in items], verdict=fingerprint(items),
                  question=result.get("question"))
         s["actions"].append(dict(revision=s["revision"], action=phase, at=utc(), session=result["session"],
-                                 model=clock_workers.CODEX_MODEL, effort=clock_workers.EFFORT,
+                                 model=clock_workers.MODELS[self.interpreter()], effort=clock_workers.EFFORT,
                                  comments=[c["id"] for c in fresh]))
         if phase == "clarify":
             self.queue("Thanks for the feedback. " + clock_feedback.QUESTIONS[s["question"]])
@@ -214,7 +219,7 @@ class FeedbackDrill(TrelloDrill):
                 return
             s["phase"] = "present"
             values = s["reports"][-1]["values"]
-            self.queue("Revision ready. Codex and Claude verified " + " · ".join(values) +
+            self.queue("Revision ready. " + " and ".join(r["actor"] for r in s["reports"]) + " verified " + " · ".join(values) +
                        ". Please check the dashboard and reply here with your verdict for this revision.")
         if s["outbox"]:
             self.flush()

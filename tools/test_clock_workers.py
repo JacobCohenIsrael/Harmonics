@@ -16,10 +16,11 @@ ROUTE = {"queue": "Queue", "trigger": "Begin", "gate": "Signoff",
          "steps": [{"worker": name, "stage": str(i)} for i, name in enumerate(clock.ACTORS)]}
 
 
-def codex(values=VALUES):
+def codex(values=VALUES, verdict=None):
+    answer = {"values": values, **({"verdict": verdict} if verdict else {})}
     return "\n".join(map(json.dumps, [
         {"type": "thread.started", "thread_id": str(uuid4())}, {"type": "turn.started"},
-        {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps({"values": values})}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(answer)}},
         {"type": "turn.completed"}]))
 
 
@@ -27,7 +28,7 @@ def claude(verdict="pass"):
     return json.dumps({"type": "result", "subtype": "success", "is_error": False,
                        "permission_denials": [], "num_turns": 1, "session_id": str(uuid4()),
                        "modelUsage": {"claude-sonnet-1": {"webSearchRequests": 0}},
-                       "result": json.dumps({"values": VALUES, "verdict": verdict})})
+                       "result": json.dumps({"values": VALUES, **({"verdict": verdict} if verdict else {})})})
 
 
 class WorkerTest(TestCase):
@@ -74,6 +75,22 @@ class WorkerTest(TestCase):
         self.assertLessEqual(len(sample["reports"][0]["summary"].encode()), 120)
         self.assertEqual(flow.events[-1]["result"], "cli_pass")
         self.assertEqual(flow.state["reports"][1]["values"], VALUES)
+
+    def test_either_provider_can_calculate_or_check(self):
+        for actors, replies in ((clock.ACTORS, [codex(), claude()]),
+                                (clock.ACTORS[::-1], [claude(None), codex(verdict="pass")])):
+            self.invoke.reset_mock()
+            self.invoke.side_effect = replies
+            reports = []
+            for i in range(2):
+                reports.append(clock.execute(i, reports, 60, actors=actors))
+            self.assertEqual(tuple(r["actor"] for r in reports), actors)
+            self.assertEqual([c.args[0] for c in self.invoke.call_args_list], [clock.ACTORS.index(a) for a in actors])
+            self.assertEqual([r["basis"] for r in reports],
+                             ["reported" if a == "Claude CLI" else "requested" for a in actors])
+        for actors in (("Codex CLI",)*2, ("Claude CLI",)*2, ("Auto", "Claude CLI"), ("Codex CLI",)):
+            with self.assertRaises(ReadError):
+                clock.execute(0, [], 60, actors=actors)
 
     def test_no_receipt_cannot_move_and_duplicate_work_cannot_rerun(self):
         flow = self.assigned()

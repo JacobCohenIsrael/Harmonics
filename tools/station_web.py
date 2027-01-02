@@ -136,6 +136,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def refuse(self, code):
+        """Read a small body first. Closing with unread input resets the connection, which can lose the answer."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if 0 < length <= 65536 and not self.headers.get("Transfer-Encoding"):
+                self.rfile.read(length)
+        except (OSError, ValueError):
+            pass  # Slow or malformed. The answer no longer matters.
+        self.close_connection = True
+        self.send(code)
+
     def trusted(self):
         return (self.headers.get_all("Host") == [self.server.authority] and
                 secrets.compare_digest(self.headers.get("Authorization", "").encode(),
@@ -162,10 +173,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if (self.path != "/decision" or not self.trusted() or self.headers.get_all("Origin") != [self.server.origin]
                 or self.headers.get("Content-Type") != "application/json" or self.headers.get("Transfer-Encoding")):
-            return self.send(403)
+            return self.refuse(403)
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            require(0 < n <= 2048, "Invalid size")
+            if not 0 < n <= 2048:
+                return self.refuse(409)
             self.server.panel.decide(json.loads(self.rfile.read(n)))
         except (TypeError, ValueError, ReadError):
             return self.send(409)

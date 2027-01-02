@@ -1,4 +1,5 @@
 """End-to-end native host test, using a disposable linked worktree and loopback HTTP."""
+import socket
 import base64
 from datetime import datetime, timedelta, timezone
 import verification_renewal as renewal
@@ -112,6 +113,20 @@ class DashboardTests(TestCase):
         self.assertEqual(http(srv,"/decision",decision)[0],409)
         t.join(1)
         self.assertFalse(t.is_alive())
+
+    def test_refused_request_still_gets_its_answer(self):
+        """Closing with an unread body resets the connection, and the browser loses the reply."""
+        srv = start_server(self, Panel({}))
+        for length, code in ((1500, b"403"), (5000, b"409")):
+            with self.subTest(length=length), socket.create_connection(("127.0.0.1", srv.server_port), timeout=5) as conn:
+                origin = "https://other.test" if code == b"403" else srv.origin
+                conn.sendall((f"POST /decision HTTP/1.1\r\nHost: {srv.authority}\r\nOrigin: {origin}\r\n"
+                              f"Authorization: Bearer {srv.token}\r\nContent-Type: application/json\r\n"
+                              f"Content-Length: {length}\r\n\r\n").encode())
+                time.sleep(.2)
+                conn.sendall(b"x" * length)
+                time.sleep(.2)
+                self.assertIn(code, conn.recv(4096).split(b"\r\n")[0])
 
     def test_expiry_and_stop(self):
         p=Panel({})

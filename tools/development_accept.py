@@ -103,9 +103,9 @@ class Acceptance(Development):
         return sample, decision_for(sample, self.stop)
 
     def before_move(self):
+        super().before_move()
         # Before acceptance, GitHub calls take a while. The connection's account can change meanwhile.
         require(self.author is None or self.board.member() == self.author, "Board account changed")
-        super().before_move()
         self.requested = True
 
     def accept(self, args):

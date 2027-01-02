@@ -178,6 +178,14 @@ class Readback(TestCase):
                 self.assertNotIn("accepted", job.s)
         self.assertIsNone(self.acceptance(lose=False, author=MEMBER)[2])
 
+    def test_member_is_checked_last_before_the_move(self):
+        job, calls = object.__new__(development_accept.Acceptance), []
+        job.author = MEMBER
+        job.allowed = lambda: calls.append("allowed")
+        job.board = mock.Mock(member=lambda: calls.append("member") or MEMBER)
+        job.before_move()
+        self.assertEqual(calls, ["allowed", "member"])
+
     def test_unconfirmed_acceptance_move_stays_open_for_inspection(self):
         job, service, error = self.acceptance(lose=False, arrives=False)
         self.assertRegex(str(error), "unconfirmed.*Inspect")

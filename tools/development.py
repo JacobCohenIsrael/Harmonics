@@ -66,6 +66,15 @@ def read_sources(root, policy):
             for n in policy["files"] + policy["context"]}
 
 
+def project_kind(policy):
+    if "verification" not in policy:
+        return "unity"
+    spec = policy["verification"]
+    require(isinstance(spec, dict) and spec.get("kind") == "python-cases" and
+            "design" not in policy and not policy.get("pipeline"), "Unsupported or mixed project verification")
+    return spec["kind"]
+
+
 class Checkout:
     def __init__(self, policy):
         self.p = policy
@@ -73,10 +82,14 @@ class Checkout:
         self.files = policy["files"]
         self.context = policy["context"]
         names = self.files + self.context
-        require(self.files and len(set(n.casefold() for n in names)) == len(names) <= 32 and
-                ((len(self.files) == 1 and self.files[0].startswith("Assets/") and self.files[0].endswith(".prefab"))
-                 if "design" in policy else all(n.endswith(".cs") and n.startswith("Assets/") for n in self.files)) and
-                all(n.endswith((".md", ".cs")) for n in self.context), "Invalid source scope")
+        require(self.files and len(set(n.casefold() for n in names)) == len(names) <= 32, "Invalid source scope")
+        if project_kind(policy) == "python-cases":
+            require(len(self.files) == 1 and self.files[0].endswith(".py")
+                    and all(n.endswith((".md", ".py")) for n in self.context), "Invalid Python source scope")
+        else:
+            require(((len(self.files) == 1 and self.files[0].startswith("Assets/") and self.files[0].endswith(".prefab"))
+                     if "design" in policy else all(n.endswith(".cs") and n.startswith("Assets/") for n in self.files)) and
+                    all(n.endswith((".md", ".cs")) for n in self.context), "Invalid source scope")
         require(re.fullmatch("[0-9a-f]{40}", policy["base"]), "Full base revision required")
 
     def snapshot(self):

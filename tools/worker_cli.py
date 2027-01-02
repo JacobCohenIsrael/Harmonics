@@ -56,8 +56,8 @@ def claude_reply(output, pattern):
     require(result["type"] == "result" and result["subtype"] == "success" and not result["is_error"] and
             not result["permission_denials"] and result["num_turns"] == 1, "Unexpected Claude activity")
     models = result["modelUsage"]
-    require(len(models) == 1, "Expected one review model")
+    require(len(models) == 1, "Expected one worker model")
     model = next(iter(models))
     require(re.fullmatch(pattern, model) and models[model]["webSearchRequests"] == 0,
-            "Unexpected review model or web access")
+            "Unexpected worker model or web access")
     return result["session_id"], model, json.loads(result["result"])

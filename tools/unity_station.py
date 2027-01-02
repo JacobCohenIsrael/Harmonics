@@ -15,6 +15,7 @@ from board_connections import ReadError, require
 import development as dev
 from development_shift import Development, deadline, grant_key
 import project
+import worker_roles
 from stage_flow import utc
 from unity_host import UnityHost
 
@@ -33,7 +34,7 @@ def plan(shift, script, pid, port, test_filter):
             dev.digest((shift.folder/"change.diff").read_text(encoding="utf-8")) == s["patch"],
             "Files or capture changed")
     return dict(patch=s["patch"], source=s["updated"], script=dev.digest(script),
-                pid=pid, port=port, test_filter=test_filter, reviewer=shift.p["claude"],
+                pid=pid, port=port, test_filter=test_filter, reviewer=worker_roles.resolve(shift.p)[1],
                 applied=s["applied"], before=s["original"]["before"], target=shift.route["gate"])
 
 

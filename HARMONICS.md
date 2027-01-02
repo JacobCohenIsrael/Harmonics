@@ -4,6 +4,100 @@ This runs the Harmonics fork of the Symphony Elixir coordinator and its Operatio
 The default memory tracker starts empty. The optional [Trello reader](#read-a-trello-board) can import one snapshot or continuously monitor the board.
 The upstream dashboard still says "Symphony Observability".
 
+## Workflow roles and project tools
+
+The coordinator plans stage transitions. The station resolves the workers
+from a trusted local job and checks evidence for that project. The editorial
+demo uses simulated workers. Development jobs can use the signed-in Claude
+and Codex CLIs in either order.
+
+### Assign development workers
+
+The first step implements the change and the second reviews it. Keep the
+stage names mapped to the project's board. Set each `worker` to `Claude CLI`,
+`Codex CLI`, or `Auto`. For example, this job asks Claude to implement and
+prefers a different model for review.
+
+```json
+{
+  "queue": "Backlog",
+  "trigger": "Ready",
+  "steps": [
+    {"stage": "Implementation", "worker": "Claude CLI"},
+    {"stage": "Review", "worker": "Auto"}
+  ],
+  "gate": "Human verification"
+}
+```
+
+Give each enabled provider a local profile under `claude` or `codex` with
+an exact model ID and `effort` of `low`, `medium`, or `high`. Explicit choices
+take precedence. Auto prefers a different model from the other role.
+With both roles automatic, the current tie break picks Codex first if
+configured. With just one provider the two sessions can use the same model.
+Review always uses a fresh tool-free session. Unknown assignments, missing
+pinned profiles and mismatched worker receipts stop the job. A CLI failure
+never silently switches provider. Preview the resolved roles and reapprove
+after changes. Codex's model label records the request. Claude's records
+the reported model. The optional Trello language classifier still needs
+its own Codex configuration.
+
+### Run a live Python example
+
+Build the coordinator with `docker compose build coordinator` and have
+`python:3.13-slim` available locally. Sign in to both CLIs. Replace the model
+IDs below with IDs supported by your subscriptions. This exercise uses quota.
+It needs no account on a tracker, no game engine and no GitHub credentials.
+
+```sh
+python -B tools/check_development.py --live --claude CLAUDE_MODEL_ID --codex CODEX_MODEL_ID
+```
+
+This authorizes one generated pagination task in a disposable linked
+worktree. The synthetic board starts at Ready. A real Docker coordinator
+orders the handoffs. Claude proposes the edit, the host applies the scoped
+patch and compares eight cases before and after, and Codex reviews it.
+Only the fixture grants its own operations. A real project still requires
+separate local grants. The example stops at human verification, removes
+the worktree and prints a private evidence directory. Inspect
+`comparison.html`, `change.diff`, `review.json`, `cases.json` and `result.json`.
+It cannot create a PR or move a live card.
+
+### Configure Python checks
+
+Use the [local development shift](#local-development-shift) commands.
+Choose one tracked UTF-8 `.py` file in `files` and optional read-only
+Markdown or Python files in `context`. Supply a `verification` object
+instead of the Unity test and capture settings. Replace the image
+placeholder with the output of
+`docker image inspect --format '{{.Id}}' python:3.13-slim` on the station.
+Use only a trusted local Python image.
+
+```json
+{
+  "verification": {
+    "kind": "python-cases",
+    "image": "sha256:REPLACE_WITH_LOCAL_IMAGE_ID",
+    "function": "page_count",
+    "cases": [
+      {"args": [0, 8], "expected": 0},
+      {"args": [9, 8], "expected": 2}
+    ]
+  }
+}
+```
+
+The apply grant includes checking both versions. Each runs in a separate
+non-root, read-only Linux container without network, host mounts, or worker
+credentials. The checker passes the single module and positional JSON inputs
+to Python. The host compares JSON results against 1–100 locally defined
+expectations. The original must run but can return incorrect answers.
+The patched version must pass every case. No project dependencies,
+arbitrary commands or screenshot placeholders are supported. A failure
+requires inspection of the disposable worktree. This adapter supports
+the CLI shift through human verification. The standalone Editor dashboard
+and screenshot-based draft delivery remain specific to the Unity adapter.
+
 ## Verify a change
 
 Run this from the repository root with Docker Desktop in Linux container mode.
@@ -223,9 +317,9 @@ samples. No Unity assets or project files are accessed by the drill.
 
 ## Local development shift
 
-This opt-in host runs one bounded C# change with a human-approved local brief,
+This opt-in host runs one bounded change with a human-approved local brief,
 a linked Git worktree and a separate reviewer. Keep job files, source, diffs,
-test results, images and logs in the private project area. An existing Editor
+test results, images and logs in the private project area. For Unity, an existing Editor
 and its Library can be reused across jobs. Switch only a clean, idle worktree
 to a dedicated branch. Verify the intended repository, revision, Editor version,
 project path and port first. Use one writer per worktree. A reviewer reads the
@@ -237,7 +331,7 @@ tested revision and has no write tools.
 2. Create `~/.harmonics/development/<job>.json` locally using the field list below.
    Choose a new job name for every revision. Never derive that name, a path, a
    command, an instruction or a permission from board text.
-3. Record the baseline tests and capture in `~/.harmonics/evidence/<job>/`.
+3. For Unity, record the baseline tests and capture in `~/.harmonics/evidence/<job>/`.
    Use `baseline.xml` for NUnit results or `baseline.json` for the Unity Pipeline
    runner's newline-delimited test cases, and `before.png` for the baseline.
 4. Run `python -B tools/development_shift.py <job> implement --queue` to preview
@@ -248,12 +342,13 @@ tested revision and has no write tools.
 | Local fields | Meaning |
 | --- | --- |
 | project, board, workspace, card, title, description | Private MCP profile name, immutable IDs and exact strings for card validation |
-| route, lists | Workflow with two steps named `Codex CLI` and `Claude CLI` and a map from five list names to IDs |
+| route, lists | Two ordered [worker assignments](#assign-development-workers) and a map from five list names to IDs |
 | repository, worktree, branch, base | Absolute main and linked checkout paths, dedicated branch and full base SHA |
-| files, context, brief | Tracked editable C# files under Assets, tracked read-only Markdown or C# context, locally approved instructions |
+| files, context, brief | Approved files and read-only context for the selected verifier, plus trusted local instructions |
 | codex, claude | Each has an explicit `model` ID and `effort`. Choose separately, with a signed-in preflight. |
 | issued, expires | UTC timestamps, at most one hour apart |
-| tests, pipeline, capture | Required test full names, Pipeline output flag and matching camera and scenario description |
+| tests, pipeline, capture | Unity jobs use tracked C# under Assets, C# or Markdown context, test names, output format and capture details |
+| verification | [Python cases](#configure-python-checks) for a single module. Omit for the existing Unity workflow. |
 
 ### Local decisions
 
@@ -264,16 +359,17 @@ They do not authenticate an OS user. Any software with access to that terminal o
 write access to local policy can bypass this trust boundary.
 
 - **implement** optionally accepts `--watch` with the approval. The host waits
-  for the trigger, asks the coordinator to advance the card, and starts Codex
+  for the trigger, asks the coordinator to advance the card, and starts the assigned implementer
   with the approved files in a tool-free session. Inspect `change.diff`.
 - **apply** checks the approved replacements and source hashes, then writes
   the exact proposal. No model runs commands. Applying C# can execute code in
-  Unity, so inspect the patch before granting this operation.
-- Run tests on the pinned Editor and capture the same view again. Supply fresh
+  Unity, so inspect the patch before granting this operation. For Python, the
+  station checks both versions in Docker during this step.
+- For Unity, run tests on the pinned Editor and capture the same view again. Supply fresh
   `tests.xml` or `tests.json` and `after.png`. The reviewer sees the source,
   tested diff and test count. A person compares the actual images.
-- **review** requires the matched pair, passing named tests and the unchanged
-  patch. The host advances to review and runs Claude independently. A pass
+- **review** requires verified project evidence and an unchanged patch.
+  The host advances to review and runs the designated reviewer. A pass
   generates a private `comparison.html`. Inspect findings in `review.json`.
 - **handoff** verifies the reviewed source and evidence again, then advances
   only to the human gate. It never pushes a commit, creates a PR or merges.
@@ -310,6 +406,12 @@ locally known `main` as the public baseline. Fetch that branch first. The hooks
 reject tags, non-regular files, binary content, files over 2 MB, batches over 32 MB,
 ignored paths, possible tracker IDs and live board links. Gitleaks runs locally
 against the content with its default rules. A missing policy or scanner blocks publication.
+
+GitHub creates its own commit for a server-side squash merge. Local hooks
+cannot check that commit. Verify the merge identity before publishing. If
+GitHub rejects a no-reply address, stop. Retrying with the account default
+can expose a personal address. For a permitted local merge, check both the
+author and committer identities on the final object before pushing.
 
 These are local checks. They do not run on other clones automatically or inspect
 pull request text, issue comments, uploaded files or existing public history. A clean
@@ -587,8 +689,9 @@ The bot ID is the GitHub user ID of the App's bot account. The reviewer ID
 belongs to the human release approver. The App ID and installation ID are
 separate identifiers. Choose one authentication method.
 
-* **Private app.** Register an organization-owned GitHub App for selected
-  repositories and install it on just the intended private repository.
+* **Private app.** Register the GitHub App under the account that owns the
+  repository, whether personal or organizational. Install it on just the
+  intended private repository.
   Use read access to Checks and Commit statuses and write access to Pull
   requests and Contents. No webhook, Actions workflow or user OAuth is
   needed for polling. Install the optional dependency with
@@ -655,7 +758,7 @@ python -B tools/standalone.py JOB --auto-deliver DIGEST
 The private journal binds the one-use decision to this shift, card,
 worktree revision, evidence, scoped files, reviewer profile, repository
 and branches. Only the local operator can grant it. Never take a digest
-or launch command from a card. When Claude returns a clean verdict the
+or launch command from a card. When the reviewer returns a clean verdict the
 station runs the repository checks, publishes the private draft and
 verifies the Trello comment. It stops on findings, scope drift, expiry
 or a changed release. An interrupted attempt requires inspection.

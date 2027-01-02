@@ -10,6 +10,8 @@ import time
 import board_monitor
 import development as dev
 import project
+import worker_roles
+import project_checks
 import trello_read as reader
 from board_connections import ReadError, require
 from stage_flow import Handoffs, Journal, route_names, utc
@@ -46,17 +48,21 @@ class Development(TrelloDrill):
         self.scope = settings["HARMONICS_TRELLO_BOARD_ID"], settings["HARMONICS_TRELLO_WORKSPACE_ID"]
         require(settings["HARMONICS_TRELLO_CONNECTION"] == "mcp" and
                 self.scope == (p["board"], p["workspace"]), "Wrong project or connection")
-        self.grant = p
-        self.route = p["route"]
+        self.configure(p, project.HOME / "evidence" / name)
+
+    def configure(self, p, folder):
+        self.p = self.grant = p
+        self.workers = worker_roles.resolve(p)
+        self.route = worker_roles.route_for(p, self.workers)
         self.names = route_names(self.route)
         require(set(self.names) == set(p["lists"]) and len(set(p["lists"].values())) == 5 and
-                [step["worker"] for step in self.route["steps"]] == ["Codex CLI", "Claude CLI"] and
                 all(re.fullmatch("[a-f0-9]{24}", i) for i in [p["card"], *p["lists"].values()]),
                 "Unexpected development workflow")
         require(0 < datetime.fromisoformat(p["expires"]).timestamp() -
                 datetime.fromisoformat(p["issued"]).timestamp() <= 3600, "Invalid shift duration")
         self.checkout = dev.Checkout(p)
-        self.folder = project.HOME / "evidence" / name
+        self.folder = folder
+        self.checks = project_checks.adapter(folder, p)
         self.folder.mkdir(exist_ok=True, parents=True)
         self.j = Journal(self.folder / "state.json", p)
         self.s = self.j.state
@@ -72,6 +78,10 @@ class Development(TrelloDrill):
         require(private_file("development", self.name) == self.p and reader.running_scope() == self.scope,
                 "Private job or board scope changed")
 
+    def decision(self, snap, sample):
+        reader.deliver("mcp", *self.scope, False, dict(snap, simulation=sample))
+        return decision_for(sample, self.stop)
+
     def observe_board(self):
         self.allowed()
         snap = self.fetch()
@@ -83,8 +93,7 @@ class Development(TrelloDrill):
         current = columns[item["idList"]]
         sample = self.flow.observe(item["shortLink"], current)
         require(not self.s["halted"], "Unexpected stage or pending move")
-        reader.deliver("mcp", *self.scope, False, dict(snap, simulation=sample))
-        plan = decision_for(sample, self.stop)
+        plan = self.decision(snap, sample)
         require(plan["ticket"] == sample["ticket"] and plan["current"] == current and
                 plan["receipts"] == sample["receipts"] and plan["sample"] == sample["sample"],
                 "Stale coordinator decision")
@@ -112,15 +121,16 @@ class Development(TrelloDrill):
             self.validate(self.names[0])
         else:
             self.validate(self.names[stage])
-        inputs = {"before": dev.png(self.folder/"before.png"),
-                  "baseline_tests": dev.passed(dev.test_file(self.folder, self.p, "baseline"), self.p["tests"])}
+        inputs = self.checks.baseline()
+        if any(step["worker"] == "Auto" for step in self.p["route"]["steps"]):
+            inputs["assignments"] = self.workers
         data = self.checkout.baseline() if op in ("implement", "apply") else self.checkout.snapshot()
         inputs["source"] = dev.hashes(data)
         if op == "implement":
             require(not self.s.get("proposal"), "Existing proposal")
             return inputs
-        require(inputs["before"] == self.s["original"]["before"] and
-                inputs["baseline_tests"] == self.s["original"]["baseline_tests"], "Baseline changed")
+        require(all(self.s["original"].get(k) == v for k, v in inputs.items() if k != "source"),
+                "Baseline changed")
         inputs["patch"] = self.s["patch"]
         if op == "apply":
             require(inputs["source"] == self.s["original"]["source"], "Baseline changed")
@@ -135,9 +145,7 @@ class Development(TrelloDrill):
                     "Proposal changed")
         else:
             require(inputs["source"] == self.s["updated"] and self.s.get("applied"), "Unexpected tested revision")
-            inputs["evidence"] = dev.evidence(self.folder, self.p)
-            require(dev.test_file(self.folder, self.p, "tests").stat().st_mtime_ns >= self.s["applied"] and
-                    (self.folder/"after.png").stat().st_mtime_ns >= self.s["applied"], "Stale evidence")
+            inputs["evidence"] = self.checks.evidence(self.s)
             if op == "handoff":
                 require(self.s.get("reviewed") == inputs and len(self.s["reports"]) == 2, "Review is stale")
         return inputs
@@ -159,14 +167,26 @@ class Development(TrelloDrill):
             task = design.review(self, source, diff, count)
         else:
             task = dev.request(policy, source, dict(diff=diff, tests=count))
-        meta, answer = self.call("claude", task)
+        meta, answer = self.dispatch("review", task)
         self.validate(stage)
         require(self.s["updated"] == dev.hashes(self.checkout.snapshot()) and
-                self.approved["evidence"] == dev.evidence(self.folder, policy), "Revision changed during review")
+                self.approved["evidence"] == self.checks.evidence(self.s), "Revision changed during review")
         dev.atomic(self.folder/"review.json", json.dumps(answer, indent=2).encode())
         require(answer == {"verdict": "pass", "findings": []}, "Review did not pass. Inspect private findings.")
         self.s["reviewed"] = self.approved
         return dict(meta, result="pass", summary="Independent review · " + self.s["patch"][:12])
+
+    def dispatch(self, role, task):
+        worker = next(w for w in self.workers if w["role"] == role)
+        meta, result = self.call(worker["provider"], task)
+        require(all(meta.get(k) == worker[k] for k in ("actor", "model", "effort")) and meta.get("session"),
+                "Session does not match the approved worker")
+        if role == "review":
+            author = self.s["implementation"]
+            require(all(author[k] == self.workers[0][k] for k in ("actor", "model", "effort"))
+                    and meta["session"] != author["session"],
+                    "Review needs a separate session for the assigned implementation")
+        return dict(meta, role=role), result
 
     def call(self, provider, task):
         self.allowed()
@@ -180,7 +200,7 @@ class Development(TrelloDrill):
         self.validate(self.names[2])
         original = self.checkout.baseline()
         require(dev.hashes(original) == self.approved["source"], "Source changed before proposal")
-        meta, proposal = self.call("codex", dev.request(self.p, original))
+        meta, proposal = self.dispatch("implementation", dev.request(self.p, original))
         self.validate(self.names[2])
         require(self.checkout.baseline() == original, "Source changed during proposal")
         updated, diff = dev.propose(original, self.p["files"], proposal)
@@ -198,6 +218,7 @@ class Development(TrelloDrill):
         self.validate(self.names[2])
         self.checkout.apply(original, updated)
         self.s["applied"] = time.time_ns()
+        self.checks.applied(self, original, updated)
 
     def review(self):
         require(len(self.s["reports"]) == 0, "Already sent for review")
@@ -207,12 +228,15 @@ class Development(TrelloDrill):
         self.j.save()
         sample, plan = self.transition()
         require(self.flow.apply(sample, plan, self.validate, self.move), "Missing review")
-        dev.comparison(self.folder, self.p, self.s["patch"])
+        self.checks.comparison(self.s)
 
     def move(self, target):
         if target in self.names[3:]:
             require(dev.hashes(self.checkout.snapshot()) == self.s["updated"] and
-                    dev.evidence(self.folder, self.p) == self.approved["evidence"], "Stale verification")
+                    self.checks.evidence(self.s) == self.approved["evidence"], "Stale verification")
+        self.send_move(target)
+
+    def send_move(self, target):
         super().move(target)
 
     def execute(self, op, approval, queue=False):
@@ -220,7 +244,8 @@ class Development(TrelloDrill):
         self.approved = self.inputs(op, queue)
         key = grant_key(self.p, self.s, op, self.approved)
         if not approval:
-            print(json.dumps(dict(operation=op, digest=key, expires=self.p["expires"], inputs=self.approved),
+            print(json.dumps(dict(operation=op, digest=key, expires=self.p["expires"], workers=self.workers,
+                                  verification=dev.project_kind(self.p), inputs=self.approved),
                              indent=2))
             return
         self.allowed()

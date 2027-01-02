@@ -7,13 +7,14 @@ from development_shift import deadline
 from stage_flow import Journal, utc
 from trello_drill import private_file
 import project
+import worker_roles
 
 
 def scope(name, info, p, state):
     base = state.get("release_sync",{}).get("head",p["base"])
     return dict(operation="review-then-private-draft-v1", job=name, config=dev.digest(info),
                 profile=dev.digest(p), card=p["card"], repository=info["repo"], target=info["base_branch"],
-                base=base, branch=p["branch"], reviewer=p["claude"], patch=state["patch"],
+                base=base, branch=p["branch"], reviewer=worker_roles.resolve(p)[1], patch=state["patch"],
                 serialized=state.get("serialized"), source=state["updated"], evidence=state["verified"],
                 expires=p["expires"])
 
@@ -60,7 +61,7 @@ def arm(job, approval):
     job.auto_scope = bound
     job.s["automatic_draft"] = dict(checkpoint=key,scope=dev.digest(bound),armed=utc())
     job.j.save()
-    job.ui.event("Authorized once · Claude review then private draft and Trello evidence", mode="working")
+    job.ui.event("Authorized once · independent review then private draft and Trello evidence", mode="working")
 
 
 def authorize(job, kind, key, preview=None):
@@ -81,7 +82,8 @@ def authorize(job, kind, key, preview=None):
         require(kind=="publish" and receipt.get("review") and
                 s["consumed"][op]["digest"]==receipt["review"]["digest"] and
                 len(reports)==2 and all(r["result"]=="pass" for r in reports) and
-                reports[-1]["actor"]=="Claude CLI" and
+                reports[-1]["actor"]==bound["reviewer"]["actor"] and
+                reports[-1]["session"] != reports[0]["session"] and
                 all(reports[-1][k]==bound["reviewer"][k] for k in ("model","effort")) and
                 json.loads((job.folder/"review.json").read_bytes())=={"verdict":"pass","findings":[]} and
                 s["reviewed"]["source"]==bound["source"] and s["reviewed"]["evidence"]==bound["evidence"] and
@@ -92,5 +94,5 @@ def authorize(job, kind, key, preview=None):
     receipt[kind] = dict(at=utc(),digest=key)
     job.j.save()
     job.ui.event("Authorized review started" if kind=="review" else
-                 "Claude passed · publishing the authorized private draft",mode="working")
+                 "Review passed · publishing the authorized private draft",mode="working")
     return True

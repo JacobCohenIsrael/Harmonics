@@ -141,7 +141,7 @@ def finish(job):
         changed = ", ".join(sync["changed_context"]) or "release or verification inputs"
         if not automatic_draft.authorize(job,"review",key):
             ui.ask("Authorize a fresh independent review?", "Approve review",
-                   "Changed on " + job.pr.base[:12] + " · " + changed + ". Claude receives the updated scoped files, "
+                   "Changed on " + job.pr.base[:12] + " · " + changed + ". " + job.workers[1]["actor"] + " receives the updated scoped files, "
                    "existing patch and new test count without tools. Publication is separate.", key)
         require(inputs(job) == verified, "Review changed after approval")
         job.pr.remote()

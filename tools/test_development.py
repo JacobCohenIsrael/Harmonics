@@ -146,7 +146,8 @@ class DevelopmentTests(TestCase):
         route = dict(queue=names[0], trigger=names[1], gate=names[4],
                      steps=[dict(stage=names[2], worker="Codex CLI"),dict(stage=names[3], worker="Claude CLI")])
         now = datetime.now(timezone.utc)
-        p.update(project="demo",workspace="a"*24,board="b"*24,card="c"*24,
+        p.update(codex=dict(model="test",effort="medium"),claude=dict(model="test",effort="medium"),
+                 project="demo",workspace="a"*24,board="b"*24,card="c"*24,
                  route=route,lists={k:str(i)*24 for i,k in enumerate(names)}, title="Title",description="Details",
                  issued=now.isoformat(),expires=(now+timedelta(minutes=15)).isoformat(),brief="edit",capture="sample")
         scope = p["board"],p["workspace"]

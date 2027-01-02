@@ -77,7 +77,7 @@ def propose(job):
                    'sprite or other fields. If unsafe, return {}.', brief=job.p["brief"], current=spec["original"],
                    selected=spec["approved"]["values"], target=job.p["files"][0],
                    source={key:dev.text(base[key]) for key in job.p["context"]})
-    meta, answer = job.call("codex", request)
+    meta, answer = job.dispatch("implementation", request)
     job.validate(job.names[2])
     require(base == job.checkout.baseline(), "Baseline changed during proposal")
     patch = exact(answer, spec)

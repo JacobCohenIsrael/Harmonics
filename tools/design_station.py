@@ -79,7 +79,7 @@ class Study:
         self.check()
         with (self.folder/"design-start.json").open("x") as f:
             json.dump(dict(started=utc(),scope=scope),f)
-        meta,answer=dev.session("codex",self.p["profile"],self.p["brief"],210)
+        meta,answer=dev.session(self.p.get("provider", "codex"),self.p["profile"],self.p["brief"],210)
         dev.atomic(self.folder/"proposal.json",json.dumps(dict(meta=meta,scope=scope,options=answer)).encode())
         validate(answer)
         print("Three alternatives received",meta["model"])

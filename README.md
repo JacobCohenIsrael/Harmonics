@@ -1,48 +1,54 @@
 # Harmonics
 
-Harmonics takes a task from **Trello** through implementation with **Codex**,
-independent review with **Claude**, and human playtesting. It publishes a
-draft **GitHub** pull request with before-and-after evidence so a tester can
-see what changed and give feedback from the card.
-
-Once you start a worker shift, you can close the chat. Harmonics tracks the
-handoffs while the coordinator and local station are running.
+Harmonics coordinates work between people and AI agents. It follows a task
+from a board, tracks who owns each step, and records the evidence a person
+needs to review the result. Once a shift starts, you can close the chat.
+The coordinator and worker station keep running.
 
 Harmonics is an experimental fork of [OpenAI Symphony](https://github.com/openai/symphony).
-It adds configurable stages, a local worker station, and a playtesting step
-that connects a board card to a specific pull request.
 
 [Try the demo](#try-the-demo) · [Runbook](HARMONICS.md) · [Private project setup](HARMONICS.md#private-projects) · [Verification](HARMONICS.md#verify-a-change)
 
-## Follow one task
+## Roles and stages
 
-Suppose a tester reports that a HUD label is hard to read on a phone.
-The team can follow that fix from the board to the release branch.
+A project defines its stages, the work at each stage, and where a person
+takes over. For example, the [included editorial workflow](examples/workflow.example.json)
+sends a draft to an editor and waits for a human to sign off.
 
 ```mermaid
 flowchart LR
-    A[Ready] --> B[In Development] --> C[Review] --> D[Playtesting]
-    D --> E[Ready to Merge] --> F[Done]
-    D -. Authorized rework .-> B
+    A[Intake] --> B[Selected] --> C[Draft] --> D[Proof] --> E[Signoff]
 ```
 
-1. **Start the work.** The operator authorizes one card, a worktree, and a set
-   of files. Moving that card to Ready triggers pickup during the shift.
-2. **Check the change.** Codex proposes the patch. With permission, the station
-   applies it, runs focused Unity tests, and captures the same HUD before and
-   after. Claude independently reviews the tested change.
-3. **Playtest from Trello.** After a clean review and authorized publication,
-   the station posts the draft PR and comparison links on the card. A tester
-   can write “The label still clips on the right.” The feedback monitor can
-   ask for clarification or hold acceptance for a newly authorized revision.
-4. **Review on GitHub.** Once the required playtests pass or receive explicit
-   waivers, Harmonics marks the draft ready for review and moves the card to
-   Ready to Merge. Playtest approval alone cannot authorize a merge.
-5. **Confirm delivery.** The merge monitor moves the card to Done only after
-   verifying that the merge commit is on the configured target branch.
+In a software workflow, **implementation and review are roles**. Either
+Claude or Codex can take either role. Automatic assignment prefers a
+different model for review. A fresh session checks the tested revision
+even when both roles use the same model.
 
-The stage names above belong to the Unity pilot. The [example workflow](examples/workflow.example.json)
-uses an editorial process with a writer, an editor, and a human signoff.
+Each project supplies its own checks. A [live Python example](HARMONICS.md#run-a-live-python-example)
+uses Claude to fix a pagination bug and Codex to review the patch.
+It compares function outputs before and after in isolated containers.
+The Unity integration uses Editor tests and matching screenshots.
+
+## Follow a software change
+
+Suppose a tester reports that a label clips on a phone. In the development
+pilot, the team can follow the fix from Trello to GitHub.
+
+1. **Start the work.** An operator authorizes a card, a worktree, and the
+   files the worker may edit. Moving the card to Ready triggers pickup.
+2. **Check the change.** The implementation agent proposes a patch. With
+   permission, the station applies it, runs the project checks, and captures
+   the same view before and after. A separate reviewer checks that revision.
+3. **Collect feedback.** After review and authorized publication, a tester
+   opens the draft PR and comparison from the card. A comment like “The label
+   still clips on the right” can prompt clarification or pause acceptance
+   until a new revision is authorized.
+4. **Request GitHub review.** Once required tests pass or receive explicit
+   waivers, the draft becomes ready for review and the card moves to Ready
+   to Merge. Accepting the change in Trello grants no merge permission.
+5. **Confirm delivery.** The merge monitor moves the card to Done only after
+   verifying the merge on the configured target branch.
 
 ## Try the demo
 
@@ -58,7 +64,7 @@ python -B tools/check_feedback.py
 The build downloads dependencies. Each drill then runs the real coordinator
 in a disposable container with networking disabled. Board events and worker
 responses are simulated. You don't need a Trello account, GitHub credentials,
-AI subscriptions, or Unity.
+AI subscriptions, or a project toolchain.
 
 The first drill prints each handoff and reloads the saved history between
 stages. The second exercises clarification, rework, a fresh review, and a
@@ -84,22 +90,19 @@ because the drills use separate containers. Stop it with `docker compose down`.
 | --- | --- | --- |
 | [Coordinator](elixir/lib/symphony_elixir/stage_flow.ex) | Docker | Reads board snapshots, proposes the next step, and displays progress. |
 | [Board reader](HARMONICS.md#board-connections) | Host | Observes one Trello project through MCP or the read-only REST adapter. |
-| [Worker station](HARMONICS.md#standalone-pilot-dashboard) | Host | Enforces local permissions, runs the CLIs and Unity, and records evidence. |
+| [Worker station](HARMONICS.md#standalone-pilot-dashboard) | Host | Checks permissions, launches workers, runs project checks, and records evidence. |
 | [Feedback monitor](HARMONICS.md#autonomous-feedback-on-a-published-draft) | Host | Checks the designated tester's comments against the current revision. |
 | [Merge monitor](HARMONICS.md#monitor-an-accepted-pull-request-through-done) | Host | Verifies GitHub state before completing the card. |
 
 Start with a [read-only project](HARMONICS.md#private-projects). Trello is the
-first board supported by the project launcher. The [live Unity workflow](HARMONICS.md#trusted-local-setup)
-requires a separate station profile for each task, a licensed Editor with
-graphics support, and trusted project-specific tests and capture scripts.
-
-**Pilot status.** The Unity workflow has been exercised with live Trello cards,
-local workers, and GitHub PRs. The optional [GitHub App approval path](HARMONICS.md#native-github-reviews-for-a-shared-trello-account)
-has offline test coverage and still needs a live installation test.
+first board supported by the project launcher. See the [pilot setup](HARMONICS.md#trusted-local-setup)
+for the tools, license, and trusted scripts required by the Unity integration.
+The [GitHub App approval path](HARMONICS.md#native-github-reviews-for-a-shared-trello-account)
+has offline coverage and still needs a live installation test.
 
 > [!IMPORTANT]
 > Moving a card to Ready cannot grant new permissions. The native station and
-> Unity run with the host user's access. Keep the host online during a shift,
+> project tools run with the host user's access. Keep the host online during a shift,
 > keep both dashboards local, and store profiles, credentials, and evidence
 > outside the checkout. Harmonics stores private job data under `~/.harmonics/`. Review the
 > [publication safeguards](HARMONICS.md#before-publishing) before pushing.

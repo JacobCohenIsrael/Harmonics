@@ -10,6 +10,7 @@ import development as dev
 import github_app
 import github_review
 import project_checks
+import worker_roles
 from board_connections import ReadError, require
 from stage_flow import utc
 
@@ -90,6 +91,7 @@ class Draft:
                 j.s["reviewed"]["evidence"] == j.checks.evidence(j.s) and
                 j.s["reviewed"]["patch"] == j.s["patch"] and j.s["reports"][-1]["result"] == "pass" and
                 not self.git("ls-files", "--", self.dir), "Publication scope no longer matches review")
+        j.checks.independent(worker_roles.saved_review(j.s))
         self.remote()
         return dict(repo=self.repo, target=self.target, base=self.base, branch=self.source,
                     patch=j.s["patch"], review=j.s["reviewed"], card=j.p["card"], title=self.config["title"],

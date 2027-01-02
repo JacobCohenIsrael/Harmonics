@@ -152,6 +152,7 @@ def propose(original, allowed, result):
 
 def session(provider, profile, task, timeout):
     model, effort = profile["model"], profile["effort"]
+    worker_roles.exact_model(model)
     require(re.fullmatch("[a-z0-9][a-z0-9.-]{1,70}", model) and effort in ("low", "medium", "high"),
             "Unsupported model profile")
     meta, result = worker_cli.ask(dict(provider=provider, model=model, effort=effort), SYSTEM,

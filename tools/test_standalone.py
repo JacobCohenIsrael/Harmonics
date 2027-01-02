@@ -246,6 +246,8 @@ class StationTests(TestCase):
                              original=dict(selected,size=40),study="study",writer=dev.digest(b"writer"),
                              properties={"1":["m_Color"]},preserve={other:dev.digest(b"preserved")})
             self.enterContext(mock.patch("design_handoff.selected",return_value=p["design"]["approved"]))
+            study = self.enterContext(mock.patch("design_handoff.Study")).return_value
+            study.author.return_value = dict(actor="Codex CLI",model="example")
         info = dict(job=p,filter="Example",destination=names[5],list_id="5"*24,card_url="https://trello.com/c/ABcd1234",
                     repo="org/game",base_branch="target",human="Tester",board_name="Test board",
                     pid=7,station="Local",title="Sample",summary="Test",hashes=dev.hashes(dev.Checkout(p).baseline()))

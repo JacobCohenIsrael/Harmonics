@@ -161,6 +161,11 @@ class UnityChecks(ProjectChecks):
         require(dev.digest(design_handoff.exact(state["proposal"], self.policy["design"])) == state["patch"],
                 "Design proposal changed")
 
+    def independent(self, reviewer):
+        if self.design:
+            import design_handoff
+            design_handoff.independent(self.policy, reviewer)
+
     def review_task(self, job, source, diff, count):
         if not self.design:
             return super().review_task(job, source, diff, count)

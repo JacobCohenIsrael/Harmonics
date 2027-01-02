@@ -80,6 +80,63 @@ class Assignments(TestCase):
             with self.assertRaisesRegex(ReadError, "two different models"):
                 roles.resolve(policy)
 
+    def test_spellings_of_one_model_are_the_same_model(self):
+        for first, second, same in [
+            ("gpt-5", "gpt-5-2025-08-07", True),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", True),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929-latest", True),
+            ("claude-sonnet-4-5-latest", "claude-sonnet-4-5-20250929", True),
+            ("claude-opus-4-0", "claude-opus-4-20250514", True),
+            ("claude-sonnet-4-5", "claude-sonnet-5-6", False),
+            ("claude-opus-4", "claude-opus-4-1", False),
+            ("gpt-5", "gpt-5.1", False),
+            ("gpt-5-2025-08-07", "gpt-5-mini-2025-08-07", False),
+        ]:
+            policy = self.named("one", "two", ("one", "codex", first), ("two", "claude", second))
+            with self.subTest(first=first, second=second):
+                if same:
+                    with self.assertRaisesRegex(ReadError, "two different models"):
+                        roles.resolve(policy)
+                else:
+                    self.assertEqual([w["model"] for w in roles.resolve(policy)], [first, second])
+
+    def test_floating_aliases_are_refused_before_a_session(self):
+        names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest"]
+        for alias in names:
+            for other in ("claude-sonnet-5-6", "claude-opus-5-6"):
+                policy = self.named("one", "two", ("one", "claude", other), ("two", "claude", alias))
+                legacy = job()
+                legacy["claude"]["model"] = alias
+                for p in (policy, legacy, dict(policy, feedback_worker="one")):
+                    with self.subTest(alias=alias), self.assertRaisesRegex(ReadError, "exact model ID"):
+                        roles.resolve(p)
+                with self.assertRaisesRegex(ReadError, "exact model ID"):
+                    roles.feedback_reader(policy)
+            with mock.patch("worker_cli.ask") as ask, self.assertRaisesRegex(ReadError, "exact model ID"):
+                dev.session("claude", dict(model=alias, effort="medium"), {}, 1)
+            ask.assert_not_called()
+
+    def test_profile_rows_carry_only_reviewed_fields(self):
+        p = job()
+        p["codex"]["note"] = "private"
+        self.assertEqual(roles.feedback_reader(p), dict(name="codex", provider="codex", model="model-b", effort="high"))
+
+    def test_saved_receipts_are_checked_again(self):
+        author = dict(actor="Claude CLI", model="model-a", session="one")
+        review = dict(actor="Codex CLI", model="model-b", session="two", independence="cross-provider")
+        def check(first=author, second=review):
+            return roles.saved_review(dict(implementation=author, reports=[first, second]))
+        self.assertEqual(check(), review)
+        check(second={k: v for k, v in review.items() if k != "independence"})
+        for first, second in [(author, dict(review, model="model-a")), (author, dict(review, model="model-a-20260101")),
+                              (author, dict(review, session="one")), (author, dict(review, session=None)),
+                              (author, dict(review, model="opus")), (author, dict(review, independence="cross-model")),
+                              (dict(author, model="model-c"), review)]:
+            with self.subTest(first=first, second=second), self.assertRaises(ReadError):
+                check(first, second)
+        with self.assertRaises(ReadError):
+            roles.saved_review(dict(implementation=author, reports=[author]))
+
     def test_invalid_profile_lists_fail_closed(self):
         row = ("one", "claude", "model-a")
         for rows in ((row, row), (("one", "shell", "model-a"), row), (("Auto", "claude", "model-a"), row), ()):
@@ -105,6 +162,40 @@ class Assignments(TestCase):
         report["independence"] = "cross-model"
         self.assertEqual(draft.body("a"*40), before.replace("review passed.", "review passed (cross-model)."))
 
+    def test_publication_checks_saved_receipts_and_design_author(self):
+        author = dict(actor="Claude CLI", model="model-a", session="one")
+        review = dict(actor="Codex CLI", model="model-b", session="two", result="pass")
+        draft = Draft.__new__(Draft)
+        draft.git, draft.remote = mock.Mock(return_value=""), mock.Mock(side_effect=AssertionError("reached GitHub"))
+        draft.dir, draft.job = "docs", mock.Mock(p=dict(files=["Assets/V.prefab"], design=dict(study="s")))
+        draft.job.checks = checks.adapter(Path("."), draft.job.p)
+        state = dict(reviewed=dict(source={}, evidence={}, patch="c"), patch="c", implementation=author)
+        draft.job.checkout.snapshot.return_value = {}
+        with mock.patch.object(draft.job.checks, "evidence", return_value={}), mock.patch("design_handoff.Study") as study:
+            for report, designer, message in [
+                (dict(review, model="model-a"), "model-c", "two different models"),
+                (dict(review, session="one"), "model-c", "separate session"),
+                (review, "model-b", "wrote the design"),
+            ]:
+                study.return_value.author.return_value = dict(actor="Codex CLI", model=designer)
+                draft.job.s = dict(state, reports=[dict(author, result="pass"), report])
+                with self.assertRaisesRegex(ReadError, message):
+                    draft.preview()
+            study.return_value.author.return_value = dict(actor="Codex CLI", model="model-c")
+            draft.job.s = dict(state, reports=[dict(author, result="pass"), review])
+            with self.assertRaisesRegex(AssertionError, "reached GitHub"):
+                draft.preview()
+
+    def test_design_author_is_refused_before_the_review_session(self):
+        h = object.__new__(Development)
+        h.p, h.workers = dict(job(), files=["Assets/V.prefab"], design=dict(study="s")), roles.resolve(job())
+        h.checks = checks.adapter(Path("."), h.p)
+        h.s, h.call = dict(implementation=dict(h.workers[0], session="one")), mock.Mock()
+        with mock.patch("design_handoff.Study") as study, self.assertRaisesRegex(ReadError, "wrote the design"):
+            study.return_value.author.return_value = dict(actor="Codex CLI", model="model-b")
+            h.dispatch("review", {})
+        h.call.assert_not_called()
+
     def test_live_example_accepts_any_two_models(self):
         for first, second in (("claude:model-a", "codex:model-b"), ("codex:model-b", "claude:model-a"),
                               ("claude:model-a", "claude:model-c")):
@@ -123,7 +214,7 @@ class Assignments(TestCase):
     def test_review_requires_another_model_and_session(self):
         p = job()
         h = object.__new__(Development)
-        h.workers = roles.resolve(p)
+        h.checks, h.workers = checks.adapter(None, p), roles.resolve(p)
         author = dict(h.workers[0], session="first")
         h.s = dict(implementation=author)
         review = dict(h.workers[1], session="first")

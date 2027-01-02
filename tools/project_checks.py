@@ -98,6 +98,9 @@ class ProjectChecks:
         updated, diff = dev.propose(data, self.policy["files"], state["proposal"])
         require(dev.digest(diff) == state["patch"] and dev.hashes(updated) == state["updated"], "Proposal changed")
 
+    def independent(self, reviewer):
+        """Refuse a reviewer that wrote other material this project type builds on, such as a design."""
+
     def review_task(self, job, source, diff, count):
         return dev.request(job.checkout.p, source, dict(diff=diff, tests=count))
 

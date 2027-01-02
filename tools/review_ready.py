@@ -13,7 +13,7 @@ import project
 import trello_read as reader
 from board_connections import ReadError, require
 from development_accept import verified_head
-from development_shift import Development, grant_key
+from development_shift import Development, granted
 from pilot_pr import Draft
 from stage_flow import utc
 from trello_drill import private_file
@@ -98,7 +98,7 @@ class AcceptedHandoff(Development):
                 and not any(s.get(k) for k in ("running","pending","inflight","halted")),
                 "Expected a completed playtest handoff")
         v = self.verdict = s["verdict"]
-        require(s["consumed"]["accept"]["digest"] == grant_key(self.p,s,"accept",v)
+        require(granted(s["consumed"]["accept"]["digest"], self.name, self.p, s, "accept", v)
                 and v["destination"] == info["destination"] == "Ready to Merge"
                 and v["list_id"] == info["list_id"] and v["base"] == info["base_branch"]
                 and v["human"] == info["human"] and v["head"] == s["draft"]["head"]

@@ -54,7 +54,7 @@ def editor(shift, options, *arguments):
 
 
 def run(shift, options, script, approval):
-    key = grant_key(shift.p, shift.s, "verify-and-review", options)
+    key = grant_key(shift.name, shift.p, shift.s, "verify-and-review", options)
     if not approval:
         print(json.dumps(dict(scope=options, digest=key, expires=shift.p["expires"])))
         return
@@ -84,7 +84,7 @@ def run(shift, options, script, approval):
         inputs = shift.inputs(op)
         require(inputs["patch"] == options["patch"] and inputs["source"] == options["source"] and
                 inputs["evidence"] == receipt["evidence"], "Verification changed")
-        shift.execute(op, grant_key(shift.p, shift.s, op, inputs))
+        shift.execute(op, grant_key(shift.name, shift.p, shift.s, op, inputs))
     receipt["finished"] = utc()
     shift.j.save()
     print(utc(), "Stopped for human playtesting")

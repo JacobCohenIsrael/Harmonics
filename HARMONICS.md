@@ -66,6 +66,14 @@ and reapprove after changes. The saved receipts are checked again when a job
 resumes and before a draft is published. Codex's model label records the request.
 Claude's records the reported model.
 
+Workers get no file, shell, patch, browser, MCP or subagent tools. Codex adds
+a global `~/.codex/AGENTS.md` to every session and has no option to skip it,
+so Harmonics refuses to start a Codex worker while that file or
+`AGENTS.override.md` has content. This was checked with Codex CLI 0.173.0 and
+Claude Code 2.1.317. Check again after an update. Some newer Codex models keep
+a script runner without access to files or commands. Reported tool activity in a
+Codex reply stops the job. Administrator-managed CLI settings still apply.
+
 Earlier jobs with one `codex` and one `claude` object instead of `profiles`
 stay valid and keep their assignments. A job cannot use both forms. Earlier
 jobs that resolve both roles to one model are now refused, including by the
@@ -131,12 +139,22 @@ Use only a trusted local Python image.
 
 The apply grant includes checking both versions. Each runs in a separate
 non-root, read-only Linux container without network, host mounts, or worker
-credentials. The checker passes the single module and positional JSON inputs
-to Python. The host compares JSON results against 1–100 locally defined
+credentials. The checker passes the exact bytes of the single module and
+positional JSON inputs to Python. The file must be UTF-8 without another
+coding declaration. Docker must be local, and its proxy settings are not
+passed on. The host compares JSON results against 1–100 locally defined
 expectations. The original must run but can return incorrect answers.
 The patched version must pass every case. Project dependencies and arbitrary
 commands are not supported. A failure requires inspection of the disposable
-worktree. The draft links to a `comparison.md` table of arguments, results
+worktree. Output is capped at 64 KiB and a check that hangs is stopped. Its
+container is always removed, and a failed removal is reported.
+
+**Cases guard against mistakes, not hostile code.** The module runs in the
+process that reports its results, so code written to deceive the check can
+report the expected answers. The container limits what such code can reach.
+Read the whole patch before approving it.
+
+The draft links to a `comparison.md` table of arguments, results
 before and after, and expected values. It is kept in the branch history under
 `docs/evidence/`, not in the final files.
 

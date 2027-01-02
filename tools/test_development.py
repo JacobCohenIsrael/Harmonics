@@ -78,9 +78,10 @@ class DevelopmentTests(TestCase):
 
     def test_approvals_are_bound_and_do_not_replay(self):
         j = Journal(self.tmp/"run.json", "x")
-        key = host.grant_key({}, j.state, "apply", {"diff":"a"})
-        for other in (host.grant_key({}, j.state, "review", {"diff":"a"}),
-                      host.grant_key({}, j.state, "apply", {"diff":"b"})):
+        key = host.grant_key("one", {}, j.state, "apply", {"diff":"a"})
+        for other in (host.grant_key("two", {}, j.state, "apply", {"diff":"a"}),
+                      host.grant_key("one", {}, j.state, "review", {"diff":"a"}),
+                      host.grant_key("one", {}, j.state, "apply", {"diff":"b"})):
             with self.assertRaises(ReadError):
                 host.consume(j, "apply", key, other)
         host.consume(j, "apply", key, key)
@@ -204,7 +205,7 @@ class DevelopmentTests(TestCase):
         (h.folder/"before.png").write_bytes(image([11,22,33]))
         def run(op):
             worker=build()
-            key=host.grant_key(p,worker.s,op,worker.inputs(op))
+            key=host.grant_key(worker.name,p,worker.s,op,worker.inputs(op))
             worker.execute(op,key)
         transport.return_value.__enter__.return_value=lambda args:dict(read(args),description="edited")
         with self.assertRaises(ReadError):

@@ -129,7 +129,7 @@ def finish(job):
         sync["review"] = "unchanged"
     else:
         op = "review@" + job.pr.base
-        key = grant_key(job.p,s,op,verified)
+        key = grant_key(job.name, job.p, s,op,verified)
         changed = ", ".join(sync["changed_context"]) or "release or verification inputs"
         if not automatic_draft.authorize(job,"review",key):
             ui.ask("Authorize a fresh independent review?", "Approve review",

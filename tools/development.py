@@ -22,11 +22,13 @@ def digest(value):
     return hashlib.sha256(data).hexdigest()
 
 
-def atomic(path, content):
+def atomic(path, content, mode=None):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(content)
         f.flush()
         os.fsync(f.fileno())
+    if mode is not None:
+        os.chmod(f.name, mode)
     os.replace(f.name, path)
 
 
@@ -114,7 +116,8 @@ class Checkout:
             if old[name] != new[name]:
                 path = safe_path(self.root, name)
                 require(path.read_bytes() == old[name], "Source changed before write")
-                atomic(path, new[name])
+                # A new temporary file is private. Keep the source file's own permissions.
+                atomic(path, new[name], path.stat().st_mode & 0o777)
         require(self.snapshot() == new, "Applied source does not match approved diff")
         git(self.root, "diff", "--check")
 

@@ -15,6 +15,7 @@ from board_connections import ReadError
 import development as dev
 import development_shift as host
 import project
+import project_checks
 from standalone import operate, scope
 from station_web import Dashboard, Panel
 from test_development import checkout, EDIT, image
@@ -219,6 +220,7 @@ class StationTests(TestCase):
             artifacts = ("comparison.md",)
             runs = []
             def run_cases(image_id,source,function,inputs):
+                project_checks.module_source(source)  # The container takes the exact file bytes.
                 runs.append(source)
                 module = {}
                 exec(source,module)

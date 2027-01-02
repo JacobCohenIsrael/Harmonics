@@ -106,7 +106,7 @@ def deliver(job, report):
     confirm(job,card)
     job.ui.event("Trello confirmed the playtest materials")
     if not job.flow.complete:
-        key = grant_key(job.p,job.s,"handoff",note)
+        key = grant_key(job.name, job.p, job.s,"handoff",note)
         consume(job.j,"handoff",key,key)
         job.transition()
         job.s["running"]=None

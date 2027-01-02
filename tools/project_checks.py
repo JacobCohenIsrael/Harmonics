@@ -1,8 +1,14 @@
 """Station verification adapters. Never run a board-supplied command or a host Python module."""
+import base64
+import codecs
 import html
+import io
 import json
 import re
 import subprocess
+import threading
+import time
+import tokenize
 from uuid import uuid4
 
 from board_connections import ReadError, require
@@ -143,42 +149,119 @@ class NoHost:
         raise ReadError("This project type has nothing to launch")
 
 
-# Only the source of one approved module and case inputs reach the container.
-# Expected values and the verdict stay on the host. Limit output before it crosses Docker.
+# Only one approved module's exact bytes and the case inputs reach the container. Expected values and the
+# verdict stay on the host. The parent keeps its output closed to the candidate, whose own prints are dropped.
+# The candidate still runs in the process that reports results, so cases catch mistakes, not hostile code.
 HARNESS = """
-import json, subprocess, sys
+import ctypes, json, os, subprocess, sys, threading
 program = '''
-import json, sys
+import base64, json, os, sys
 source, function, inputs = json.load(sys.stdin)
+channel = int(sys.argv[1])
 module = {"__name__": "candidate"}
-exec(compile(source, "candidate.py", "exec"), module)
-print(json.dumps([module[function](*args) for args in inputs], allow_nan=False))
+exec(compile(base64.b64decode(source), "candidate.py", "exec"), module)
+result = json.dumps([module[function](*args) for args in inputs], allow_nan=False).encode()
+while result:
+    result = result[os.write(channel, result):]
 '''
-p = subprocess.Popen([sys.executable, "-I", "-B", "-S", "-c", program],
-                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:
+    sys.exit(1)
+watch = threading.Timer(20, os._exit, (1,))
+watch.daemon = True
+watch.start()
+reader, writer = os.pipe()
+p = subprocess.Popen([sys.executable, "-I", "-B", "-S", "-c", program, str(writer)], pass_fds=(writer,), env={},
+                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+os.close(writer)
 p.stdin.write(sys.stdin.buffer.read())
 p.stdin.close()
-result = p.stdout.read(65537)
-if len(result) > 65536 or p.wait(timeout=5) != 0:
+with os.fdopen(reader, "rb") as channel:
+    result = channel.read(65537)
+if not result or len(result) > 65536 or p.wait() != 0:
     sys.exit(1)
 sys.stdout.buffer.write(result)
 """
+LIMIT = 65536
+# Docker copies proxy settings, which can hold credentials, from its client configuration.
+PROXIES = [name for key in ("HTTP", "HTTPS", "FTP", "ALL", "NO") for name in (key+"_PROXY", key.lower()+"_proxy")]
+
+
+def module_source(raw):
+    """The container must read the file as Python does, without decoding that hides code from a reviewer."""
+    try:
+        encoding = codecs.lookup(tokenize.detect_encoding(io.BytesIO(raw).readline)[0]).name
+    except SyntaxError:
+        encoding = None
+    require(encoding in ("utf-8", "utf-8-sig"), "Python files must be UTF-8 without another coding declaration")
+    return base64.b64encode(raw).decode()
+
+
+def local_docker():
+    host = subprocess.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+    require(host.returncode == 0 and host.stdout.decode().strip().startswith(("unix://", "npipe:////./")),
+            "Python checks need a local Docker daemon")
+
+
+def remove(name):
+    for _ in range(5):
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        left = subprocess.run(["docker", "ps", "-aq", "--filter", "name=^/"+name+"$"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+        if left.returncode == 0 and not left.stdout.strip():
+            return
+        time.sleep(.5)
+    raise ReadError("Could not remove the check container " + name + ". Remove it before continuing")
+
+
+def bounded(cmd, data, timeout):
+    """Read at most the limit while the process runs. Overflow and timeouts kill it."""
+    output, done = bytearray(), threading.Event()
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        def send():
+            try:
+                with proc.stdin:
+                    proc.stdin.write(data)
+            except OSError:
+                pass  # The exit status decides.
+
+        def receive():
+            while len(output) <= LIMIT and (chunk := proc.stdout.read1(8192)):
+                output.extend(chunk)
+            done.set()
+        workers = [threading.Thread(target=f, daemon=True) for f in (send, receive)]
+        try:
+            for worker in workers:
+                worker.start()
+            end = time.monotonic() + timeout
+            require(done.wait(timeout), "Isolated Python check timed out")
+            require(len(output) <= LIMIT, "Isolated Python check returned too much output")
+            try:
+                status = proc.wait(max(0.1, end-time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise ReadError("Isolated Python check timed out") from None
+        finally:
+            proc.kill()
+            for worker in workers:
+                worker.join(5)
+    require(status == 0, "Isolated Python check failed")
+    return bytes(output)
 
 
 def run_cases(image, source, function, inputs):
+    payload = json.dumps([module_source(source), function, inputs]).encode()
+    local_docker()
     name = "harmonics-check-" + uuid4().hex
     cmd = ["docker", "run", "--rm", "-i", "--pull=never", "--name", name, "--network=none",
            "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none",
            "--user=65534:65534", "--memory=128m", "--cpus=1", "--pids-limit=16", "--ulimit", "cpu=8:8",
+           *("--env=" + key + "=" for key in PROXIES),
            "--entrypoint", "python", image, "-I", "-B", "-S", "-c", HARNESS]
     try:
-        proc = subprocess.run(cmd, input=json.dumps([source, function, inputs]).encode(),
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=15)
-        raise
-    require(proc.returncode == 0 and len(proc.stdout) <= 65536, "Isolated Python check failed")
-    values = json.loads(proc.stdout)
+        raw = bounded(cmd, payload, 30)
+    finally:
+        remove(name)
+    values = json.loads(raw)
     require(isinstance(values, list) and len(values) == len(inputs), "Incomplete case results")
     return values
 
@@ -220,7 +303,7 @@ class PythonCases(ProjectChecks):
         data = job.checkout.baseline() if before else job.checkout.snapshot()
         if before:
             job.ui.event("Running the cases on the current code")
-            values = run_cases(self.spec["image"], dev.text(data[self.file]), self.spec["function"],
+            values = run_cases(self.spec["image"], data[self.file], self.spec["function"],
                                [c["args"] for c in self.spec["cases"]])
             correct = sum(dev.digest(v) == dev.digest(c["expected"])
                           for v, c in zip(values, self.spec["cases"], strict=True))
@@ -244,7 +327,7 @@ class PythonCases(ProjectChecks):
         for label, data in (("before", original), ("after", updated)):
             job.allowed()
             require(job.checkout.snapshot() == updated, "Source changed during verification")
-            report[label] = run_cases(self.spec["image"], dev.text(data[self.file]), self.spec["function"],
+            report[label] = run_cases(self.spec["image"], data[self.file], self.spec["function"],
                                       [c["args"] for c in cases])
         job.allowed()
         require(job.checkout.snapshot() == updated, "Verified source changed")

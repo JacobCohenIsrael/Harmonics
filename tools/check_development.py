@@ -60,6 +60,7 @@ class Demo(Development):
     def __init__(self, policy, folder, container):
         self.current, self.container = "Ready", container
         self.binding = dev.digest(policy)
+        self.name = folder.name
         self.configure(policy, folder)
 
     def allowed(self):
@@ -92,7 +93,7 @@ class Demo(Development):
               worker_roles.independence(*self.workers), flush=True)
         for op in ("implement", "apply", "review", "handoff"):
             # This one-shot drill permits these operations only in its generated fixture.
-            key = grant_key(self.p, self.s, op, self.inputs(op))
+            key = grant_key(self.name, self.p, self.s, op, self.inputs(op))
             self.execute(op, key)
         require(self.flow.complete and self.current == self.route["gate"] and
                 all(r["result"] == "pass" for r in self.s["reports"]), "Incomplete handoff")

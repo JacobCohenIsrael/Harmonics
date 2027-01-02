@@ -109,7 +109,7 @@ class Acceptance(Development):
                 0 < len(args.human.strip()) <= 100, "Invalid PR or destination")
         self.accepts.complete(self.accepts.pack(args.checks))
         verified = self.inspect(args)
-        key = grant_key(self.p, self.s, "accept", verified)
+        key = grant_key(self.name, self.p, self.s, "accept", verified)
         if not args.approve:
             print(json.dumps(dict(preview=verified, digest=key, expires=self.p["expires"]), indent=2))
             return

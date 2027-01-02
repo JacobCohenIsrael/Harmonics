@@ -74,12 +74,13 @@ class ConnectionTest(TestCase):
         process = popen.return_value
         process.stdin = io.StringIO()
         replies = [{}, {"thread": {"id": "ephemeral"}}, {"content": [{"text": '{"issues":[]}'}]}]
-        process.stdout = [json.dumps({"id": i, "result": value}) for i, value in enumerate(replies, 1)]
+        process.stdout = io.StringIO("\n".join(json.dumps({"id": i, "result": value}) for i, value in enumerate(replies, 1)))
         with codex_apps("fixture.list", "list") as read:
             with self.assertRaises(ReadError):
                 read({"action": "mutate"})
             self.assertEqual(read({"cursor": "abc"}), {"issues": []})
             sent = [json.loads(line) for line in process.stdin.getvalue().splitlines()]
+        self.assertTrue(process.stdout.closed)
         self.assertEqual([m["method"] for m in sent],
                          ["initialize", "initialized", "thread/start", "mcpServer/tool/call"])
         self.assertEqual(sent[-1]["params"]["arguments"], {"cursor": "abc", "action": "list"})
@@ -98,9 +99,9 @@ class ConnectionTest(TestCase):
                     reply = {"error": body} if envelope == "rpc" else {"result": result}
                     process = popen.return_value
                     process.stdin = io.StringIO()
-                    process.stdout = [json.dumps({"id": 1, "result": {}}),
+                    process.stdout = io.StringIO("\n".join([json.dumps({"id": 1, "result": {}}),
                                       json.dumps({"id": 2, "result": {"thread": {"id": "tmp"}}}),
-                                      json.dumps(dict(reply, id=3))]
+                                      json.dumps(dict(reply, id=3))]))
                     with self.assertRaises(ReadError) as error:
                         with codex_apps("fixture.list", "list") as read:
                             read({})

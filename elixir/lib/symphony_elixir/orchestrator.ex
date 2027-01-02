@@ -7,7 +7,7 @@ defmodule SymphonyElixir.Orchestrator do
   require Logger
   import Bitwise, only: [<<<: 2]
 
-  alias SymphonyElixir.{AgentRunner, Config, StatusDashboard, Tracker, Workspace}
+  alias SymphonyElixir.{AgentRunner, Config, StageFlow, StatusDashboard, Tracker, Workspace}
   alias SymphonyElixir.Tracker.Issue
 
   @continuation_retry_delay_ms 1_000
@@ -268,8 +268,12 @@ defmodule SymphonyElixir.Orchestrator do
 
       adapter ->
         case adapter.read_only_snapshot(settings) do
-          {:ok, board} -> %{state | board: board}
-          {:error, reason} -> %{state | board: %{error: reason}}
+          {:ok, board} ->
+            {input, board} = Map.pop(board, :flow_input)
+            %{state | board: Map.put(board, :flow, StageFlow.plan(input, board.issues))}
+
+          {:error, reason} ->
+            %{state | board: %{error: reason}}
         end
     end
   end

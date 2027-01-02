@@ -14,6 +14,10 @@ elixir/*
 # Exclude deployment data even inside an included source directory.
 **/.env*
 **/.harmonics
+**/grant.json
+**/workflow.json
+**/grants
+**/runs
 **/private
 **/project.json
 **/publication.json

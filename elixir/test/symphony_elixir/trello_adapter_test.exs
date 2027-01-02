@@ -110,6 +110,22 @@ defmodule SymphonyElixir.Trello.AdapterTest do
     refute File.exists?(Path.join(Config.settings!().workspace.root, "AbCd1234"))
     refute Jason.encode!(payload) =~ "PRIVATE_DESCRIPTION"
     assert is_nil(payload.board.monitor)
+    assert is_nil(payload.board.flow)
+
+    simulation = %{
+      "ticket" => "AbCd1234",
+      "sample" => "s1",
+      "queue" => "Intake",
+      "trigger" => "Ready",
+      "steps" => [%{"stage" => "Draft", "worker" => "Writer"}],
+      "gate" => "Signoff",
+      "receipts" => [],
+      "halted" => false
+    }
+
+    File.write!(path, Jason.encode!(Map.put(snapshot(), "simulation", simulation)))
+    send(pid, :run_poll_cycle)
+    assert %{board: %{flow: %{target: "Draft", actor: "Coordinator"}}} = Presenter.state_payload(__MODULE__.Observer, 5_000)
 
     monitor = %{"connection" => "mcp", "reads" => 2, "changes" => 1, "interval" => 30, "extra" => "PRIVATE_MONITOR"}
     updated = snapshot() |> Map.put("monitor", monitor) |> Map.put("cards", [%{card | "idList" => @other}])

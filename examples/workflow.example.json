@@ -1,0 +1,15 @@
+{
+  "queue": "Intake",
+  "trigger": "Selected",
+  "steps": [
+    {
+      "stage": "Draft",
+      "worker": "Simulated writer"
+    },
+    {
+      "stage": "Proof",
+      "worker": "Simulated editor"
+    }
+  ],
+  "gate": "Signoff"
+}

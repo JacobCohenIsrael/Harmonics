@@ -1,4 +1,4 @@
-"""Host-side read connections. Only trusted adapter code defines endpoints and operations."""
+"""Host connections. Only trusted adapter code defines endpoints and operations."""
 from contextlib import contextmanager
 from dataclasses import dataclass
 import http.client
@@ -81,14 +81,33 @@ def mcp_failure(error):
 
 
 @contextmanager
+def temporary_workspace(prefix):
+    # On Windows an exiting child can briefly hold its cwd open. Cleanup
+    # must never turn a successful MCP write into an apparent failed write.
+    directory = tempfile.TemporaryDirectory(prefix=prefix)
+    try:
+        yield directory.name
+    finally:
+        for delay in (0, .1, .3, 1, 2):
+            if delay:
+                time.sleep(delay)
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if delay == 2:
+                    print("Temporary CLI workspace remained locked after shutdown", flush=True)
+
+
+@contextmanager
 def codex_apps(tool, action):
     """Use the signed-in Codex Apps transport. No prompts, CLI worker or approval replies."""
     executable = shutil.which("codex")
-    require(executable, "Codex CLI is required for MCP reads")
+    require(executable, "Codex CLI is required for MCP access")
     keep = set("SYSTEMROOT WINDIR USERPROFILE HOME HOMEDRIVE HOMEPATH LOCALAPPDATA APPDATA PATH "
                "PATHEXT TEMP TMP TMPDIR USERNAME USER PROGRAMDATA PROGRAMFILES PROGRAMFILES(X86) "
                "COMSPEC LANG LC_ALL OS SYSTEMDRIVE".split())
-    with tempfile.TemporaryDirectory(prefix="harmonics-read-") as cwd:
+    with temporary_workspace("harmonics-read-") as cwd:
         process = subprocess.Popen(
             [executable, "--enable", "apps", "app-server", "--listen", "stdio://"],
             cwd=cwd, env={k: v for k, v in os.environ.items() if k.upper() in keep},
@@ -152,9 +171,14 @@ def codex_apps(tool, action):
 
             yield read
         finally:
-            process.stdin.close()
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+            finally:
+                process.stdout.close()

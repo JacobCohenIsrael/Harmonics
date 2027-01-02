@@ -67,7 +67,8 @@ defmodule SymphonyElixir.Trello.Adapter do
          true <- Enum.uniq_by(cards, & &1["id"]) == cards and Enum.uniq_by(cards, & &1["shortLink"]) == cards do
       counts = Enum.frequencies_by(cards, & &1["idList"])
       columns = Enum.map(lists, &%{name: &1["name"], count: Map.get(counts, &1["id"], 0)})
-      {:ok, %{name: name, captured_at: DateTime.to_iso8601(captured), columns: columns, issues: Enum.map(cards, &issue(&1, names)), monitor: monitor(snapshot["monitor"])}}
+      board = %{name: name, captured_at: DateTime.to_iso8601(captured), columns: columns, issues: Enum.map(cards, &issue(&1, names)), monitor: monitor(snapshot["monitor"])}
+      {:ok, Map.put(board, :flow_input, snapshot["simulation"])}
     else
       _ -> {:error, :invalid_snapshot}
     end

@@ -43,6 +43,7 @@ defmodule SymphonyElixirWeb.Presenter do
       name: board.name,
       captured_at: board.captured_at,
       monitor: Map.get(board, :monitor),
+      flow: Map.get(board, :flow),
       columns: board.columns,
       issues: Enum.map(board.issues, &Map.take(&1, [:identifier, :title, :state, :url]))
     })

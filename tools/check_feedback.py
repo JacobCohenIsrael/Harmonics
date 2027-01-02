@@ -1,0 +1,142 @@
+"""Offline integration check. Disposable coordinator, no external credentials or worker calls."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import json
+
+import clock_workers as clock
+from check_workflow import docker, decide
+from feedback_drill import FeedbackDrill, Handoffs, Journal, initial_state, utc
+from test_clock_workers import claude, codex
+
+AUTHOR = "test-person"
+
+
+class Exercise(FeedbackDrill):
+    def __init__(self, directory, grant, route):
+        self.route = route
+        self.gate = route["gate"]
+        self.destination = "Accepted"
+        self.grant = dict(grant, lists={c["stage"]: c["id"] for c in grant["lists"]})
+        self.permission = {"list_id": "2"*24, "author": AUTHOR, "since": "entry"}
+        self.entry = {"date": "2025-01-01T00:00:00Z", "id": "first"}
+        self.scope = grant["board"], grant["workspace"]
+        self.stop = directory / "stop"
+        self.j = Journal(directory / "journal.json", self.permission)
+        self.s = self.j.state
+        with patch.object(clock, "invoke", side_effect=[codex(), claude()]):
+            reports = [clock.execute(0, [], 1)]
+            reports.append(clock.execute(1, reports, 1))
+        if "revision" not in self.s:
+            baseline = dict(events=[dict(confirmed=utc()) for _ in range(3)], reports=reports, pending=None, halted=False)
+            self.s.update(initial_state(baseline, "2025-01-01T00:00:00Z"))
+            self.j.save()
+        self.flow = Handoffs(route, self.j, self.run_worker)
+        self.log = []
+        self.moves = []
+        self.columns = [{"id": r["id"], "name": r["stage"]} for r in grant["lists"]]
+        self.columns.append({"id": self.permission["list_id"], "name": self.destination})
+        self.current = self.gate
+
+    def say(self, text, author=AUTHOR):
+        n = len(self.log)+1
+        self.log.append(dict(id=str(n), date=f"2025-02-01T00:00:{n:02}Z", text=text, author=dict(id=author)))
+
+    def validate(self, source):
+        assert self.current == source
+        return {"comments": list(reversed(self.log))}
+
+    def allowed(self):
+        pass
+
+    def timeout(self):
+        return 5
+
+    def post(self, message):
+        self.say(message)
+
+    def gate_entry(self):
+        return self.entry
+
+    def move(self, target):
+        self.moves.append(target)
+        self.current = target
+        if target == self.gate:
+            self.entry = {"date": f"2025-02-01T00:00:{len(self.log):02}.500Z", "id": "revised"}
+
+    def poll(self):
+        card = dict(idBoard=self.scope[0], id=self.grant["card"], name=self.grant["title"], closed=False,
+                    shortLink="Test0001", idList=self.list_id(self.current))
+        self.publish(dict(name="Demo", id=self.scope[0], lists=self.columns, cards=[card], captured_at=utc()))
+        assert not self.s["halted"], self.s["phase"]
+
+
+def fixture(directory):
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    route = json.loads((examples / "workflow.example.json").read_text())
+    grant = json.loads((examples / "grant.example.json").read_text())
+    for step, actor in zip(route["steps"], clock.ACTORS, strict=True):
+        step["worker"] = actor
+    return Exercise(directory, grant, route)
+
+
+def main():
+    with TemporaryDirectory() as temp:
+        run = fixture(Path(temp))
+        container = docker("run", "--rm", "-d", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                           "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+                           "-e", "HARMONICS_TRELLO_BOARD_ID=" + run.scope[0],
+                           "harmonics:local", "/app/WORKFLOW.trello.md")
+        display = dict(clock.defaults(), format="M:SS", zero="End!")
+        display["colors"][-1] = "#FF0000"
+        interpretations = [dict(action="clarify", session=None, question="color"),
+                           dict(action="revise", session=None, display=display),
+                           dict(action="approve", session=None)]
+        answers = [clock.render(ms, display) for ms in clock.SAMPLES]
+        values = dict(values=answers, colors=display["colors"])
+        responses = [codex(), claude()]
+        def invoke(index, prompt, timeout):
+            data = json.loads(responses[index].splitlines()[2] if not index else responses[index])
+            if not index:
+                data["item"]["text"] = json.dumps(values)
+                lines = responses[0].splitlines()
+                lines[2] = json.dumps(data)
+                return "\n".join(lines)
+            data["result"] = json.dumps(dict(values, verdict="pass"))
+            return json.dumps(data)
+
+        plans = []
+        def deliver(*args):
+            plan = decide(container, args[-1])
+            plans.append(plan)
+            print(run.current, plan["status"], flush=True)
+            assert plan["status"] != "blocked"
+        try:
+            with (patch("feedback_drill.reader.deliver", side_effect=deliver),
+                  patch("feedback_drill.decision_for", side_effect=lambda *_: plans[-1]),
+                  patch("feedback_drill.clock_feedback.interpret", side_effect=interpretations) as classify,
+                  patch.object(clock, "invoke", side_effect=invoke) as jobs):
+                run.say("Different color please")
+                run.poll()
+                assert plans[-1]["status"] == "clarify" and not run.moves
+                run.say("Red for expiry, End! and unpadded minutes")
+                run.poll()
+                run.say("Approved before review")
+                run.poll()
+                run.poll()
+                assert run.current == run.gate and classify.call_count == 2
+                run.say("Looks good now")
+                run.poll()
+                assert classify.call_args.args[0] == ["Looks good now"]
+                assert run.s["revision"] == 2 and run.s["phase"] == "publishing"
+                assert plans[-1]["feedback"]["preview"][-1]["color"] == "#FF0000"
+                run.poll()
+                assert plans[-1]["status"] == "accepted" and jobs.call_count == 2
+                assert run.moves == ["Draft", "Proof", "Signoff", "Accepted"]
+                print("Verified clarification, rework, independent review, fresh approval and simulated PR.")
+        finally:
+            docker("stop", "-t", "3", container)
+
+
+if __name__ == "__main__":
+    main()

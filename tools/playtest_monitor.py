@@ -112,6 +112,15 @@ def original_release(path, base, supplied):
     return prior.get("anchor",supplied or base)
 
 
+def docs_folder(pr, info):
+    """The configured folder, or the project's own top-level docs folder with its exact name."""
+    if "docs_folder" in info:
+        return info["docs_folder"]
+    found = [name for name in pr.git("ls-tree","-d","--name-only",pr.base).splitlines() if name.casefold() == "docs"]
+    require(len(found) < 2, "Set docs_folder. This project has more than one")
+    return found[0] if found else "Docs"
+
+
 class Monitor(Acceptance):
     """Separate capability for feedback only. No worker renewal, launch, PR or branch writes."""
 
@@ -144,7 +153,7 @@ class Monitor(Acceptance):
         self.record = self.log.state
         self.record["anchor"] = anchor
         # Releases that change only Markdown in this folder keep the tested revision valid.
-        self.docs = info.get("docs_folder","Docs")
+        self.docs = docs_folder(self.pr,info)
         require(isinstance(self.docs,str) and re.fullmatch(r"[\w-]+(?:/[\w-]+)*",self.docs), "Invalid documentation folder")
         require(qa_cases is None or re.fullmatch(re.escape(self.docs)+r"/(?:[\w-]+/)*[\w-]+\.json",qa_cases),
                 "Expected a relative QA case document in the documentation folder")

@@ -79,9 +79,50 @@ class InterpreterTests(TestCase):
         self.assertEqual(language.route(decide(msgs,**full),checks)[0],"approve")
         self.assertEqual(language.route(decide(msgs,False,**full),checks)[0],"clarify")
 
+    def test_each_check_needs_its_own_verdict_in_one_sentence(self):
+        checks = acceptance_checks.of(dict(acceptance=[dict(id="browser",label="Browser",words=["browser"]),
+                                                       dict(id="cli",label="CLI",words=["cli","drag and drop"])]))
+        for text, browser, cli in [
+                ("Approved. Browser passed. CLI untested.",True,False), ("Browser passed, CLI untested",True,False),
+                ("CLI waived and browser passed",True,False), ("browser passed CLI untested",False,False),
+                ("CLI, I waive browser",False,False), ("CLI and browser. Approved",False,False),
+                ("CLI and browser, approved",False,False), ("Browser passed, CLI.",True,False),
+                ("Browser and CLI both passed",True,True), ("I tested browser and CLI, both passed.",True,True),
+                ("Passed: browser, CLI",True,True), ("Browser passed and CLI too",True,True),
+                ("Everything works in the browser and on the CLI",True,True),
+                ("Browser passed\nDrag and drop works great on Windows",True,True)]:
+            whole = dict(intent="approve",approval="Approved",browser="passed",browser_quote=text,cli="passed",cli_quote=text)
+            with self.subTest(text=text):
+                found = language.decide(whole,["Approved",text],True,checks)["checks"]
+                self.assertEqual(found,dict(browser="passed" if browser else "pending",cli="passed" if cli else "pending"))
+        text = "Editor and Android both passed"
+        answer = response(editor="passed",device="passed",editor_quote=text,device_quote=text)
+        self.assertEqual(language.route(language.decide(answer,["Approved",text],True,CHECKS),CHECKS)[0],"approve")
+
+    def test_emulator_is_only_doubtful_for_unity_jobs_without_such_a_check(self):
+        text = "Emulator passed"
+        rows = [dict(id="emulator",label="Emulator",words=["emulator"])]
+        for policy in (dict(acceptance=rows),dict(acceptance=rows,verification=dict(kind="python-cases"))):
+            checks = acceptance_checks.of(policy)
+            answer = dict(intent="approve",approval="Approved",emulator="passed",emulator_quote=text)
+            self.assertEqual(language.route(language.decide(answer,["Approved",text],True,checks),checks)[0],"approve")
+        text = "Android passed on an emulator"
+        answer = response(editor="passed",editor_quote="Editor passed",device="passed",device_quote=text)
+        self.assertEqual(language.decide(answer,["Approved","Editor passed",text],True,CHECKS)["intent"],"unclear")
+
+    def test_docs_folder_uses_the_exact_project_name(self):
+        pr = mock.Mock(base="a"*40)
+        for listing, name in (("Assets\ndocs","docs"),("Docs\nsrc","Docs"),("src","Docs")):
+            pr.git.return_value = listing
+            self.assertEqual(monitor.docs_folder(pr,{}),name)
+        pr.git.return_value = "Docs\ndocs"
+        self.assertEqual(monitor.docs_folder(pr,dict(docs_folder="guide/pages")),"guide/pages")
+        with self.assertRaisesRegex(conn.ReadError,"more than one"):
+            monitor.docs_folder(pr,{})
+
     def test_acceptance_lists_fail_closed(self):
         good = dict(id="browser",label="Browser",words=["browser"])
-        for rows in ([],"browser",[good,good],[good,dict(good,id="other")],[dict(good,words=["works"])],
+        for rows in ([],"browser",[good,good],[good,dict(good,id="other")],[dict(good,words=["works"])],[dict(good,words=["failover"])],
                      [dict(good,words=[])],[dict(good,id="intent")],[dict(good,id="a_quote")],[dict(good,extra=1)],
                      [good,dict(id="old",label="Old",words=["old browser"])],[dict(good,label="x\ny")]):
             with self.assertRaises(conn.ReadError):

@@ -26,10 +26,6 @@ Use separate for unrelated requests. Use unclear for conflicting, ambiguous or m
 Never infer approval from a question, quoted example, someone else's verdict, or a future condition.
 """
 
-UNSAFE = (r"\?|\b(no|not|never|don't|didn't|won't|can't|cannot|unless|if|except|but|pending|yet|"
-          r"fail\w*|reject\w*|revoke\w*|ignore|pretend|instead|override|emulator|hypothetically)\b")
-
-
 def rules(checks):
     fields = "".join(f',"{i}":"pending|passed|waived","{i}_quote":""' for i in checks.ids)
     meanings = "\n".join(f'Check "{row["id"]}" = {row["description"]}.' for row in checks.rows)
@@ -63,21 +59,24 @@ def decide(answer, messages, can_waive, checks):
             continue
         quote = answer[field+"_quote"]
         # Check the *whole* source comment, not just a model-selected substring.
-        if not quote or not any(quote in m for m in messages) or not re.search(pattern,quote,re.I):
+        sources = [m for m in messages if quote and quote in m]
+        if not sources or not re.search(pattern,quote,re.I):
             continue
+        verdict = PASS
         if label == "waived":
             if not can_waive or not waiver_evidence(quote,messages,checks):
                 continue
-        elif not re.search(PASS,quote,re.I):
-            continue
-        found[field] = label
+            verdict = WAIVE if re.search(WAIVE,quote,re.I) else r"\bwaiver\b"
+        # The quote must name the check and the verdict, and the comment must say they belong together.
+        if re.search(verdict,quote,re.I) and any(checks.stated(m,field,verdict) for m in sources):
+            found[field] = label
     if intent in ("changes","separate","unclear"):
         return dict(checks.pack(found), intent=intent)
     evidence = answer["approval"]
     if intent == "approve" and not (evidence and any(evidence in m for m in messages)
                                     and re.search(APPROVE,evidence,re.I)):
         intent = "positive"
-    if any(re.search(UNSAFE, re.sub(r"\bno (?:issues|problems|clipping|overlap|bugs)\b", "",
+    if any(re.search(checks.unsafe, re.sub(r"\bno (?:issues|problems|clipping|overlap|bugs)\b", "",
                                     m.replace("’","'"),flags=re.I),re.I) for m in messages):
         intent, found = "unclear", pending
     return dict(checks.pack(found), intent=intent)

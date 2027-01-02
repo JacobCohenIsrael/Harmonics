@@ -46,6 +46,7 @@ class UnityChecks(ProjectChecks):
              description="physical Android phone, never screenshots or emulator",
              question="Did it pass on a physical Android phone",
              waive="explicitly waive Android testing for this revision", also=["unity", "physical", "device"])]
+    doubtful = ("emulator",)        # An emulator run is not the physical device playtest
     evidence_dir = "Docs/QA/Screens/"
     launch = "Open Unity for playtesting"
     outputs = ("tests.json", "after.png", "after0.png", "after1.png", "after.txt", "after-compile.json",

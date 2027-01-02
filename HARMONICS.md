@@ -179,7 +179,9 @@ change it.
 Use one to eight checks. `words` are the names a tester may use for a check.
 They must differ between checks, so a result for one never counts for another.
 Each check needs its own explicit pass, or a waiver from someone who is
-allowed to give one. The dashboard, feedback monitor and acceptance command
+allowed to give one. In a comment, the name and its verdict belong in the same
+sentence. "Browser and terminal both passed" covers two checks. In "Browser
+passed, terminal untested" only the first one passes. The dashboard, feedback monitor and acceptance command
 all use this list. A job without it is refused, except
 [Unity jobs](#unity-integration-optional), which keep their original two checks.
 
@@ -916,7 +918,8 @@ The monitor pins the original review, evidence, draft head, tester, gate
 entry and policy. It checks the live release on each poll and again around
 draft verification. A fast-forward that changes only regular Markdown files
 under the documentation folder and outside the task inputs keeps the playtest
-valid. That folder is `Docs` unless the station sets `docs_folder`. The monitor
+valid. That folder is the project's own top-level `Docs` or `docs`, unless the
+station sets `docs_folder`. The monitor
 records both commits and the path count. It can fetch a missing commit by
 ID from the verified origin without updating local branches. No checkout,
 rebase, PR edit or repeated verification is needed. Source files, instruction files at

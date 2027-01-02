@@ -7,17 +7,71 @@ PASS = r"\b(pass(?:ed|es)?|works?|worked|good|great|fine|ok(?:ay)?|approved|veri
 WAIVE = r"\b(waiv(?:e|ed|ing)|skip(?:ped|ping)?|exempt(?:ed)?|not required|not needed)\b"
 APPROVE = r"\b(approv(?:e|ed|ing)|sign(?:ed)? off|accept(?:ed)?|good to go|ready to merge|ship it)\b"
 RESULTS = ("passed", "waived")
+# Words that make a whole comment too uncertain to act on. Project types can add their own.
+UNSAFE = (r"\?|\b(no|not|never|don't|didn't|won't|can't|cannot|unless|if|except|but|pending|yet|"
+          r"fail\w*|reject\w*|revoke\w*|ignore|pretend|instead|override|hypothetically)\b")
+SENTENCE = r"[.!?;]+(?=\s|$)|\n+"
+PART = r",|&|/|\s[-–—]\s|\b(?:and|but|plus|with|while|whereas|then|or)\b"
+INCOMPLETE = r"\b(un\w+ed|incomplete|broken|crash\w*|wrong|partly|partially|later)\b"
+# Words that add nothing of their own, so "the Editor and Android both passed" stays one shared statement.
+FILLER = set("the a an both all each every on in for at my i we it is are was were has have hereby tested tried "
+             "played checked test tests testing playtest playtests playtesting check checks run runs result results "
+             "too also as well".split())
 
 
 class AcceptanceChecks:
     """Every listed check needs its own explicit result. There is no default and no partial acceptance."""
 
-    def __init__(self, rows, nested=True):
+    def __init__(self, rows, nested=True, doubtful=()):
         self.rows, self.nested = rows, nested
+        # A word that names one of the checks is not a doubt about it.
+        extra = [w for w in doubtful if not any(re.search(r"\b" + re.escape(w) + r"\b", x) for r in rows for x in r["words"])]
+        self.unsafe = UNSAFE + "".join(r"|\b" + re.escape(word) + r"\b" for word in extra)
         self.ids = [row["id"] for row in rows]
 
     def words(self, row):
         return r"\b(" + "|".join(re.escape(word) for word in row["words"]) + r")\b"
+
+    def stated(self, text, check, verdict):
+        """True when one sentence gives this check this verdict.
+
+        Checks can share a verdict ("Editor and Android both passed"). A check never borrows the verdict
+        of another one ("Browser passed, CLI untested").
+        """
+        owner = {word: row["id"] for row in self.rows for word in row["words"]}
+        name = r"\b(" + "|".join(map(re.escape, sorted(owner, key=len, reverse=True))) + r")\b"
+        extra = {word for row in self.rows for word in row.get("also", [])}
+        for sentence in re.split(SENTENCE, text):
+            # Protect names first. One can contain a word that separates parts.
+            found = []
+            def mark(match):
+                found.append(owner[match[1].lower()])
+                return f"\0{len(found) - 1}\0"
+            waiting, given, verb_first = set(), set(), False
+            for part in re.split(PART, re.sub(name, mark, sentence, flags=re.I), flags=re.I):
+                ids = {found[int(i)] for i in re.findall("\0(\\d+)\0", part)}
+                said = re.search(verdict, part, re.I)
+                rest = re.sub("\0\\d+\0", " ", re.sub(verdict, " ", part, flags=re.I))
+                plain = all(word in FILLER | extra for word in re.findall(r"[\w']+", rest.lower()))
+                if said and not ids:
+                    # Approving the revision is not a result for the checks named before it.
+                    if plain and not re.fullmatch(APPROVE, said[0], re.I):
+                        given |= waiting
+                    waiting, verb_first = set(), False
+                elif said and not re.search(INCOMPLETE, rest, re.I) and (plain or len(ids) == 1):
+                    verb_first = said.start() < part.index("\0")
+                    given |= ids if verb_first else ids | waiting
+                    waiting = set()
+                elif ids and plain and not said:
+                    if verb_first or given and re.search(r"\b(too|also|as well)\b", rest, re.I):
+                        given |= ids
+                    else:
+                        waiting |= ids
+                elif not plain or said:
+                    waiting, verb_first = set(), False
+            if check in given:
+                return True
+        return False
 
     def names(self, ids=None):
         labels = [row["label"] for row in self.rows if ids is None or row["id"] in ids]
@@ -49,7 +103,7 @@ def configured(rows):
                         for k in ("label", "description"))
                 and isinstance(row["words"], list) and 1 <= len(row["words"]) <= 8
                 and all(isinstance(w, str) and re.fullmatch(r"[a-z0-9]+(?:[ -][a-z0-9]+){0,3}", w)
-                        and not re.search("|".join((PASS, WAIVE, APPROVE)), w, re.I) for w in row["words"]),
+                        and not re.search("|".join((PASS, WAIVE, APPROVE, UNSAFE)), w, re.I) for w in row["words"]),
                 "Invalid acceptance check")
     words = [w for row in rows for w in row["words"]]
     # One comment about one check must never count for another check.
@@ -61,12 +115,12 @@ def configured(rows):
 
 
 def of(policy):
-    if "acceptance" in policy:
-        return AcceptanceChecks(configured(policy["acceptance"]))
     import project_checks
-    defaults = project_checks.kind(policy).acceptance
-    require(defaults, "List the acceptance checks for this job")
-    return AcceptanceChecks(defaults, nested=False)
+    kind = project_checks.kind(policy)
+    if "acceptance" in policy:
+        return AcceptanceChecks(configured(policy["acceptance"]), doubtful=kind.doubtful)
+    require(kind.acceptance, "List the acceptance checks for this job")
+    return AcceptanceChecks(kind.acceptance, nested=False, doubtful=kind.doubtful)
 
 
 def parse(values, checks):

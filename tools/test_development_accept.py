@@ -3,7 +3,7 @@ from copy import deepcopy
 import os
 import tempfile
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from board_connections import ReadError
 import development as dev
@@ -86,6 +86,19 @@ class AcceptanceTests(TestCase):
         self.pr["head"]["sha"] = dev.git(self.root, "rev-parse", "HEAD")
         with self.assertRaises(ReadError):
             verified_head(self.p, self.state, self.pr, "target")
+
+    def test_repeated_check_options_are_refused(self):
+        import acceptance_checks
+        import development_accept as accept
+        base = "x job --repo o/r --base main --destination Done --list-id 1 --human H --number 1 ".split()
+        for extra in ("--editor passed --editor waived --device passed", "--check editor=passed --editor passed --device passed",
+                      "--check editor=passed --check editor=waived --device passed"):
+            with (mock.patch.object(accept, "Acceptance") as job, mock.patch("board_monitor.exclusive"),
+                  mock.patch("sys.argv", base + extra.split()), self.subTest(extra)):
+                job.return_value.accepts = acceptance_checks.of({})
+                with self.assertRaisesRegex(ReadError, "Repeated acceptance check"):
+                    accept.main()
+                job.return_value.accept.assert_not_called()
 
     def test_only_matching_coordinator_decision(self):
         sample = dict(sample="request", ticket="example", receipts=["one", "two", "three"])

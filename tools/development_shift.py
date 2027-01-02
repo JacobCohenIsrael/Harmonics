@@ -7,6 +7,7 @@ import re
 import sys
 import time
 
+import acceptance_checks
 import board_monitor
 import development as dev
 import project
@@ -67,6 +68,7 @@ class Development(TrelloDrill):
                 "Unexpected development workflow")
         require(0 < datetime.fromisoformat(p["expires"]).timestamp() -
                 datetime.fromisoformat(p["issued"]).timestamp() <= 3600, "Invalid shift duration")
+        acceptance_checks.of(p)
         self.checkout = dev.Checkout(p)
         self.folder = folder
         self.checks = project_checks.adapter(folder, p)

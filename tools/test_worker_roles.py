@@ -90,6 +90,19 @@ class Assignments(TestCase):
             ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", True),
             ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929-latest", True),
             ("claude-sonnet-4-5-latest", "claude-sonnet-4-5-20250929", True),
+            ("claude-sonnet-5", "claude-sonnet-5.0", True),
+            ("claude-sonnet-5-6", "claude-sonnet-5.6", True),
+            ("claude-sonnet-5-6", "us.anthropic.claude-sonnet-5-6", True),
+            ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6-20260901-v2", True),
+            ("claude-sonnet-5-6", "claude-sonnet-5-6-v1", True),
+            ("gpt-5", "gpt-5.0", True),
+            ("gpt-5-codex", "gpt-5.0-codex", True),
+            ("gpt-5", "gpt-5.5", False),
+            ("gpt-5", "gpt-50", False),
+            ("gpt-5-codex", "gpt-5", False),
+            ("gpt-1.0.1", "gpt-1.1", False),
+            ("model-v1", "model-v2", False),
+            ("claude-sonnet-5", "us.anthropic.claude-sonnet-5-6-v1", False),
             ("claude-opus-4-0", "claude-opus-4-20250514", True),
             ("claude-sonnet-4-5", "claude-sonnet-5-6", False),
             ("claude-opus-4", "claude-opus-4-1", False),
@@ -105,7 +118,8 @@ class Assignments(TestCase):
                     self.assertEqual([w["model"] for w in roles.resolve(policy)], [first, second])
 
     def test_floating_aliases_are_refused_before_a_session(self):
-        names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest"]
+        names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest",
+                 "gpt-latest", "chatgpt-latest", "us.anthropic.claude-opus"]
         for alias in names:
             for other in ("claude-sonnet-5-6", "claude-opus-5-6"):
                 policy = self.named("one", "two", ("one", "claude", other), ("two", "claude", alias))
@@ -307,6 +321,43 @@ class Verification(TestCase):
         report.write_text(json.dumps(dict(json.loads(report.read_bytes()), after=[3])))
         with self.assertRaises(ReadError):
             self.adapter.evidence(self.job.s)
+
+    def test_resumed_dashboard_shows_failures_as_failures(self):
+        ui = mock.Mock()
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [1]]), self.assertRaises(ReadError):
+            self.adapter.applied(self.job, self.old, self.new)
+        self.adapter.show(ui)
+        self.assertEqual(ui.update.call_args.kwargs["after"], dict(count=1, passed=0))
+        self.assertIn("FAILED, expected 2", ui.update.call_args.kwargs["comparison"])
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [2]]):
+            self.adapter.applied(self.job, self.old, self.new)
+        self.adapter.show(ui)
+        self.assertEqual(ui.update.call_args.kwargs["after"], dict(count=1, passed=1))
+        self.assertNotIn("FAILED", ui.update.call_args.kwargs["comparison"])
+
+    def test_published_table_comes_from_the_validated_report(self):
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [2]]):
+            self.adapter.applied(self.job, self.old, self.new)
+        report = self.adapter.validated(self.job.s)
+        (self.folder/"cases.json").write_text(json.dumps(dict(report, after=[99])))
+        with self.assertRaises(ReadError):
+            self.adapter.artifacts(self.job.s)
+        with mock.patch.object(self.adapter, "validated", return_value=report):
+            self.assertNotIn(b"99", self.adapter.artifacts(self.job.s)["comparison.md"])
+
+    def test_manual_shift_needs_acceptance_checks_before_any_work(self):
+        from development_shift import Development
+        policy = dict(job(), **self.policy, lists={}, card="c"*24)
+        policy["lists"] = {s: str(i)*24 for i, s in enumerate(
+            [policy["route"]["queue"], policy["route"]["trigger"], *(s["stage"] for s in policy["route"]["steps"]),
+             policy["route"]["gate"]])}
+        policy.update(issued="2026-01-01T10:00:00Z", expires="2026-01-01T10:30:00Z")
+        with mock.patch("development_shift.dev.Checkout") as checkout:
+            with self.assertRaisesRegex(ReadError, "List the acceptance checks"):
+                shift = object.__new__(Development)
+                shift.board = mock.Mock(bind=lambda p: (p["card"], p["lists"]))
+                shift.configure(policy, self.folder)
+            checkout.assert_not_called()
 
     def docker(self, output=b"[2]", status=0, context=b"unix:///var/run/docker.sock", left=b""):
         """Stand in for the Docker commands around the check. The check's own process is real."""

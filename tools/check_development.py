@@ -50,6 +50,7 @@ def example(root, image, implement, review):
                 brief="Fix page_count for partial pages, exact multiples, zero and arbitrarily large "
                       "nonnegative integers. Assume positive integer page size. Change only the return "
                       "expression, using integer math. No tests, imports or other edits.",
+                acceptance=[dict(id="pages", label="Page count", words=["page count"])],
                 profiles=[profile("implementer", implement), profile("reviewer", review)],
                 verification=dict(kind="python-cases", image=image, function="page_count",
                                   cases=[dict(args=[n, d], expected=(n+d-1)//d) for n, d in CASES]))

@@ -16,7 +16,6 @@ from stage_flow import utc
 from station_web import Panel, Dashboard
 from unity_host import UnityHost
 from ticket_board import field
-import trello_board
 import worker_roles
 
 SLOTS = ("A","B","C")
@@ -67,7 +66,7 @@ class Study:
         """The board, ticket and stage of this study. Studies saved without a project belong to Trello."""
         p=self.p
         if "project" not in p:
-            return trello_board.earlier_study(p)
+            return project.earlier_study(p)
         board=project.load_project(p["project"])
         ticket,stages=board.bind(dict(p,stages={"stage":p["stage_id"]}))
         return board,ticket,stages["stage"]

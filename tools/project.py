@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from board_connections import ReadError, require
+import trello_board
 from trello_board import TrelloBoard
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,6 +17,11 @@ HOME = Path.home() / ".harmonics"
 
 # Paths and executable choices belong to the provider, never to external JSON.
 PROVIDERS = {"trello": TrelloBoard}
+
+
+def earlier_study(policy):
+    """Design studies saved without a project are from before other providers existed."""
+    return trello_board.earlier_study(policy)
 
 
 def board_lock():

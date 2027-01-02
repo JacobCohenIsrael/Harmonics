@@ -24,6 +24,7 @@ class ProjectChecks:
     label = "Project"
     runtime = ""                    # Where verification runs, shown in the dashboard
     acceptance = None               # Default acceptance checks. None means the job must list them
+    doubtful = ()                   # Words that make a tester's comment too uncertain for this project type
     evidence_dir = "docs/evidence/"  # Evidence is kept in the PR's commit history only
     launch = None                   # Button label when this station can open the project for a playtest
     intro = ""                      # Opening line of the draft
@@ -338,29 +339,37 @@ class PythonCases(ProjectChecks):
         require(passed == len(cases), "Python cases failed. Inspect cases.json")
         job.s["case_report"] = dev.digest(report)
 
-    def evidence(self, state):
+    def validated(self, state):
+        """Read the report once. Everything derived from it uses these exact contents."""
         report = json.loads(dev.safe_path(self.folder.resolve(), "cases.json", 2_000_000).read_bytes())
         require(state.get("case_report") == dev.digest(report) and report["patch"] == state["patch"]
                 and report["source"] == state["updated"] and report["profile"] == dev.digest(self.spec),
                 "Python evidence missing or changed")
+        return report
+
+    def evidence(self, state):
+        report = self.validated(state)
         return dict(tests=dict(count=len(report["cases"]), sha256=state["case_report"]))
 
     def renewable(self, info, state):
         self.evidence(state)
 
-    def rows(self):
-        report = json.loads((self.folder/"cases.json").read_bytes())
-        return report, list(zip(report["cases"], report["before"], report["after"], strict=True))
+    @staticmethod
+    def rows(report):
+        return list(zip(report["cases"], report["before"], report["after"], strict=True))
 
     def show(self, ui):
         if (self.folder/"cases.json").exists():
-            report, rows = self.rows()
-            lines = [f"{json.dumps(c['args'])}  before {json.dumps(a)}  after {json.dumps(b)}" for c, a, b in rows]
-            ui.update(after=dict(count=len(rows)), comparison="\n".join(lines))
+            # A failed run keeps its report. Show what happened, not what was hoped for.
+            rows = self.rows(json.loads((self.folder/"cases.json").read_bytes()))
+            correct = [dev.digest(b) == dev.digest(c["expected"]) for c, _, b in rows]
+            lines = [f"{json.dumps(c['args'])}  before {json.dumps(a)}  after {json.dumps(b)}" +
+                     ("" if ok else f"  FAILED, expected {json.dumps(c['expected'])}")
+                     for (c, a, b), ok in zip(rows, correct, strict=True)]
+            ui.update(after=dict(count=len(rows), passed=sum(correct)), comparison="\n".join(lines))
 
     def artifacts(self, state):
-        self.evidence(state)
-        _, rows = self.rows()
+        rows = self.rows(self.validated(state))
 
         def cell(value):
             text = html.escape(json.dumps(value, sort_keys=True))
@@ -375,10 +384,9 @@ class PythonCases(ProjectChecks):
         return f"{count} isolated Python cases passed."
 
     def comparison(self, state):
-        self.evidence(state)
-        report = json.loads((self.folder/"cases.json").read_bytes())
+        report = self.validated(state)
         diff = (self.folder/"change.diff").read_text(encoding="utf-8")
-        require(dev.digest(report) == state["case_report"] and dev.digest(diff) == state["patch"],
+        require(dev.digest(diff) == state["patch"],
                 "Report inputs changed")
         workers, rows = [], []
         for role, worker in zip(("Implementation", "Independent review"), state["reports"], strict=True):

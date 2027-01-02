@@ -94,7 +94,7 @@ because the drills use separate containers. Stop it with `docker compose down`.
 | Component | Where it runs | What it does |
 | --- | --- | --- |
 | [Coordinator](elixir/lib/symphony_elixir/stage_flow.ex) | Docker | Reads board snapshots, proposes the next step, and displays progress. |
-| [Board reader](HARMONICS.md#board-connections) | Host | Observes one Trello project through MCP or the read-only REST adapter. |
+| [Board reader](HARMONICS.md#board-connections) | Host | Observes one project through its chosen connection. Trello is the first provider. |
 | [Worker station](HARMONICS.md#standalone-pilot-dashboard) | Host | Checks permissions, launches workers, runs project checks, and records evidence. |
 | [Feedback monitor](HARMONICS.md#autonomous-feedback-on-a-published-draft) | Host | Checks the designated tester's comments against the current revision. |
 | [Merge monitor](HARMONICS.md#monitor-an-accepted-pull-request-through-done) | Host | Verifies GitHub state before completing the card. |

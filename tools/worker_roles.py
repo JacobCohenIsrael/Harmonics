@@ -9,19 +9,26 @@ LABELS = {"cross-provider": "Cross-provider review", "cross-model": "Cross-model
 RULE = ("Implementation and review need two different models. Configure a second model, "
         "preferably from another provider")
 # These names follow whatever the provider currently ships, so they cannot prove which model ran.
-FLOATING = {"sonnet", "opus", "haiku", "fable", "default", "best", "opusplan"}
+FLOATING = {"claude", "gpt", "codex", "sonnet", "opus", "haiku", "fable", "default", "best", "opusplan"}
 
 
 def release(model):
-    """One name per model. Dated, -latest and .0 spellings of a release are the same model."""
-    plain = re.sub(r"(?:-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest))+$", "", model)
-    return re.sub(r"^(claude-[a-z]+-\d+)-0$", r"\1", plain)
+    """One name per model, used only to compare. Cloud prefixes, dates, -latest, -v1, 5.6 and 5-6,
+    and 5 and 5.0 are spellings of the same release. Other versions stay different."""
+    name = re.sub(r"^(?:[a-z-]+\.)?(?:anthropic|openai)\.", "", model.strip().lower())
+    # After a date, a cloud revision such as -v2:0 describes the same dated release.
+    name = re.sub(r"(\d{8})-v\d+(?::\d+)?$", r"\1", name)
+    name = re.sub(r"(?:[-@](?:\d{8}|\d{4}-\d{2}-\d{2}|latest|v1(?::\d+)?))+$", "", name)
+    name = re.sub(r"(?<=\d)\.(?=\d)", "-", name)
+    return re.sub(r"(?<=\d)-0(?=-\D|$)", "", name)
 
 
 def exact_model(model):
     require(isinstance(model, str), "Invalid worker profile")
     name = release(re.sub(r"\[[^\]]*\]$", "", model.strip().lower())).removeprefix("claude-")
-    require(name not in FLOATING, "A model alias can change or hide a repeated model. Use the exact model ID")
+    # Without any version number, -latest follows whatever ships next.
+    floating = name in FLOATING or ("-latest" in model.lower() and not re.search(r"\d", name))
+    require(not floating, "A model alias can change or hide a repeated model. Use the exact model ID")
     return model
 
 

@@ -61,7 +61,7 @@ function render(s){
   show("diff",gate?.kind==="patch");show("pdetail",!!s.patch&&gate?.kind!=="patch");
   put("changes",s.patch||"");put("oldpatch",s.patch||"");
   show("publication",gate?.kind==="draft");put("body",s.draft_body||"");
-  show("evidence",!!s.after);show("pictures",!!s.pictures);show("comparison",!!s.comparison);put("comparison",s.comparison||"");put("caption",s.capture+(s.after?.count?" · "+s.after.count+" checks passed":""));
+  show("evidence",!!s.after);show("pictures",!!s.pictures);show("comparison",!!s.comparison);put("comparison",s.comparison||"");put("caption",s.capture+(s.after?.count?" · "+(s.after.passed<s.after.count?s.after.passed+" of "+s.after.count+" checks passed, "+(s.after.count-s.after.passed)+" failed":s.after.count+" checks passed"):""));
   el("workers").replaceChildren(...s.workers.map((profile,i)=>{
     const name=profile.actor, actual=s.results.findLast(r=>r.role===profile.role)??s.results[i];
     const item=document.createElement("div"), detail=document.createElement("div");

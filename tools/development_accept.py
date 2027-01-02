@@ -140,14 +140,15 @@ def main():
     p.add_argument("--check", action="append", default=[], metavar="ID=RESULT",
                    help="passed or waived, once for every acceptance check in the job")
     for name in ("editor", "device"):
-        p.add_argument("--" + name, choices=acceptance_checks.RESULTS, help="Same as --check " + name + "=RESULT")
+        p.add_argument("--" + name, action="append", default=[], choices=acceptance_checks.RESULTS,
+                       help="Same as --check " + name + "=RESULT")
     p.add_argument("--approve", help="Digest from local preview after explicit human approval")
     args = p.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+", args.name), "Invalid job")
     with board_monitor.exclusive(project.board_lock()) as stop:
         job = Acceptance(args.name, stop)
         args.checks = acceptance_checks.parse(
-            args.check + [f"{k}={getattr(args, k)}" for k in ("editor", "device") if getattr(args, k)], job.accepts)
+            args.check + [f"{k}={v}" for k in ("editor", "device") for v in getattr(args, k)], job.accepts)
         job.accept(args)
 
 

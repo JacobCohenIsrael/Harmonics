@@ -15,9 +15,10 @@ from board_connections import ReadError
 import development as dev
 import development_shift as host
 import project
-from standalone import compilation_status, operate, scope
+from standalone import operate, scope
 from station_web import Dashboard, Panel
 from test_development import checkout, EDIT, image
+from unity_checks import compilation_status
 
 
 def start_server(test, ui):
@@ -82,7 +83,7 @@ class CompileStatusTests(TestCase):
 
 class DashboardTests(TestCase):
     def test_origin_replay_and_platform_verdict(self):
-        ui = Panel({})
+        ui = Panel(dict(acceptance=[dict(id="editor"), dict(id="device")]))
         srv = start_server(self, ui)
         self.assertEqual(http(srv, "/state", token="wrong")[0], 403)
         self.assertEqual(http(srv, "/state", extra={"Host":"other"})[0], 403)
@@ -97,7 +98,10 @@ class DashboardTests(TestCase):
                 break
         decision = dict(binding="scope", nonce=gate["nonce"])
         self.assertEqual(http(srv,"/decision",decision)[0],409)
-        decision.update(editor="passed", device="waived")
+        for checks in ({}, dict(editor="passed"), dict(editor="passed",device="pending"),
+                       dict(editor="passed",device="passed",other="passed"), ["editor","device"]):
+            self.assertEqual(http(srv,"/decision",dict(decision,checks=checks))[0],409)
+        decision.update(checks=dict(editor="passed", device="waived"))
         self.assertEqual(http(srv,"/decision",decision,origin="https://other.test")[0],403)
         self.assertEqual(http(srv,"/decision",dict(decision,command="other"))[0],409)
         self.assertEqual(http(srv,"/decision",dict(decision,binding="tampered"))[0],409)
@@ -111,7 +115,7 @@ class DashboardTests(TestCase):
         p.data["mode"]="working"
         p.stop.set()
         with self.assertRaisesRegex(ReadError, "shutting down"):
-            p.decide({"open_editor":True})
+            p.decide({"open_playtest":True})
         p.decide({"stop":True})
         self.assertTrue(p.revoked.is_set())
         with self.assertRaises(ReadError):
@@ -166,7 +170,16 @@ class StationTests(TestCase):
     def test_reversed_workers_through_automatic_review_and_draft(self):
         self.exercise(False, auto=True, reverse=True)
 
-    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False, reverse=False):
+    def test_python_job_uses_the_same_station(self):
+        self.exercise(False, python=True)
+
+    def test_python_job_repeats_cases_and_review_on_a_new_base(self):
+        self.exercise(False, python=True, upstream="guide.md")
+
+    def test_python_job_keeps_its_review_after_unrelated_docs(self):
+        self.exercise(False, python=True, upstream="other.md")
+
+    def exercise(self, design, interrupt=False, upstream=None, auto=False, changes=False, reverse=False, python=False):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         p = checkout(home)
         root = Path(p["worktree"])
@@ -182,6 +195,36 @@ class StationTests(TestCase):
                  lists={k:str(i)*24 for i,k in enumerate(names[:5])},title="Title",description="Details",
                  brief="edit",capture="sample",port=5000,pipeline=True,tests=["Example.method"],
                  codex=dict(model="example",effort="medium"),claude=dict(model="reviewer",effort="medium"))
+        target_file, edit = "Assets/Example.cs", EDIT
+        results = dict(editor="passed",device="waived")
+        verdict = "Editor passed. I waive Android for this fixture."
+        artifacts = ("before.png","after.png")
+        if python:
+            # No engine, images or platform defaults. The same station runs the whole job.
+            target_file = "app/pages.py"
+            edit = dict(edits=[dict(file=target_file,old="total // size",new="(total + size - 1) // size")])
+            (root/"app").mkdir()
+            (root/target_file).write_bytes(b"def pages(total, size):\n    return total // size\n")
+            dev.git(root,"add",".")
+            dev.git(root,"commit","-qm","sample module")
+            for key in ("tests","pipeline","capture","port"):
+                del p[key]
+            p.update(base=dev.git(root,"rev-parse","HEAD"),files=[target_file],
+                     verification=dict(kind="python-cases",image="sha256:"+"0"*64,function="pages",
+                                       cases=[dict(args=[9,8],expected=2),dict(args=[8,8],expected=1)]),
+                     acceptance=[dict(id="browser",label="Desktop browser",words=["browser"]),
+                                 dict(id="cli",label="Command line",words=["command line"])])
+            results = dict(browser="passed",cli="waived")
+            verdict = "Browser passed. I waive the command line for this fixture."
+            artifacts = ("comparison.md",)
+            runs = []
+            def run_cases(image_id,source,function,inputs):
+                runs.append(source)
+                module = {}
+                exec(source,module)
+                return [module[function](*args) for args in inputs]
+            self.enterContext(mock.patch("project_checks.run_cases",side_effect=run_cases))
+            self.enterContext(mock.patch("unity_host.UnityHost.__init__",side_effect=AssertionError("No Editor")))
         if design:
             asset = "Assets/View.prefab"
             other = "Assets/Font.asset"
@@ -206,11 +249,13 @@ class StationTests(TestCase):
         info = dict(job=p,filter="Example",destination=names[5],list_id="5"*24,card_url="https://trello.com/c/ABcd1234",
                     repo="org/game",base_branch="target",human="Tester",board_name="Test board",
                     pid=7,station="Local",title="Sample",summary="Test",hashes=dev.hashes(dev.Checkout(p).baseline()))
+        if python:
+            del info["filter"], info["pid"]
         folder = home/"evidence"/"fixture"
         folder.mkdir(parents=True)
         if design:
             (folder/"apply.cs").write_bytes(b"writer")
-        for label in ("before","after"):
+        for label in () if python else ("before","after"):
             (folder/(label+".cs")).write_bytes(label.encode())
             info[label]=dev.digest(label.encode())
             info[label+"_text"]=label
@@ -244,13 +289,16 @@ class StationTests(TestCase):
             if target==names[4]:
                 assert len(notes)==1 and pr.get("draft") and job.s["delivery"]["id"]=="posted"
                 notes.append(dict(id="tested",date="2026-01-01T10:01:00Z",author={"id":actor},
-                                  text="Editor passed. I waive Android for this fixture."))
+                                  text=verdict))
             if target == names[5]:
                 assert pr["draft"] is False and job.s["review_ready"]["confirmed"]
             current[0]=names.index(target)
         def post(job,text):
             assert current[0]==3 and pr["draft"] and not notes and "Draft PR #8" in text
-            assert "/before.png" in text and "/after.png" in text
+            assert all("/"+name in text for name in artifacts)
+            if python:
+                assert not any(word in text for word in ("Editor","Android","Unity",".png"))
+                assert "Desktop browser and Command line" in text
             notes.append(dict(id="posted",date="2026-01-01T09:59:59Z",author={"id":actor},text=text))
         self.enterContext(mock.patch("playtest_handoff.identity",return_value=actor))
         self.enterContext(mock.patch("playtest_handoff.post",side_effect=post))
@@ -266,7 +314,7 @@ class StationTests(TestCase):
             name="Codex CLI" if provider=="codex" else "Claude CLI"
             return dict(actor=name,session=f"fixture-{len(calls)}",model=p[provider]["model"],basis="reported",effort="medium",
                         finished=datetime.now(timezone.utc).isoformat()), (
-                        (dict(apply=selected) if design else EDIT) if provider==("claude" if reverse else "codex") else (dict(verdict="changes",findings=["needs changes"]) if changes else dict(verdict="pass",findings=[])))
+                        (dict(apply=selected) if design else edit) if provider==("claude" if reverse else "codex") else (dict(verdict="changes",findings=["needs changes"]) if changes else dict(verdict="pass",findings=[])))
         self.enterContext(mock.patch("development.session",side_effect=session))
         def fake_editor(job, opts,*args):
             if interrupt and current[0]==2 and job.s.get("applied") and not job.s.get("renewals"):
@@ -292,7 +340,7 @@ class StationTests(TestCase):
                 return json.dumps([dict(style,key=n,lines=1,clipped=False,hidden=True,pointSize=style["size"])
                                    for n in (0,1)]).encode()
             return (label+" lines=1 truncated=False").encode()
-        self.enterContext(mock.patch("standalone.editor",side_effect=fake_editor))
+        self.enterContext(mock.patch("unity_checks.editor",side_effect=fake_editor))
         self.enterContext(mock.patch("design_handoff.editor",side_effect=fake_editor))
         bare = home/"remote.git"
         dev.git(home,"init","-q","--bare",str(bare))
@@ -310,10 +358,13 @@ class StationTests(TestCase):
             self.enterContext(mock.patch("pilot_pr.Draft.release_head",head))
         else:
             self.enterContext(mock.patch("pilot_pr.Draft.remote"))
+        original=subprocess.run
         pr={}
         def api(self,route="",body=None):
             if route.startswith("/contents"):
-                return dict(content=base64.b64encode((folder/Path(route.split("?")[0]).name).read_bytes()).decode())
+                path,ref = route[len("/contents/"):].split("?ref=")
+                return dict(content=base64.b64encode(original(["git","-C",str(root),"cat-file","blob",ref+":"+path],
+                                                              check=True,stdout=subprocess.PIPE).stdout).decode())
             if route=="/pulls/8" and not body:
                 return pr
             assert body["draft"] and current[0]==3
@@ -323,7 +374,6 @@ class StationTests(TestCase):
                       body=body["body"],state="open",number=8,html_url="https://github.com/org/game/pull/8")
             return pr
         self.enterContext(mock.patch("pilot_pr.Draft.api",api))
-        original=subprocess.run
         def fetch(args,*a,**kw):
             if args[0]=="gh":
                 if args[1] == "pr":
@@ -337,6 +387,9 @@ class StationTests(TestCase):
             except subprocess.CalledProcessError as exc:
                 raise ReadError(str((args,exc.stderr))) from exc
         self.enterContext(mock.patch("development_accept.subprocess.run",side_effect=fetch))
+        if python:
+            with self.assertRaisesRegex(ReadError,"List the acceptance checks"):
+                scope(dict(info,job={k:v for k,v in p.items() if k != "acceptance"}))
         shared = dict(info,job=dict(p,codex=p["claude"]))
         with self.assertRaisesRegex(ReadError,"two different models"):
             scope(shared)
@@ -383,7 +436,7 @@ class StationTests(TestCase):
                         target[0]=dev.git(repo,"rev-parse","HEAD")
                         dev.git(repo,"push","-q",str(bare),"HEAD:refs/heads/target")
                 if gate["kind"]=="play":
-                    d.update(editor="passed",device="waived")
+                    d.update(checks=results)
                 self.assertEqual(http(srv,"/decision",d)[0],204)
             time.sleep(.04)
         t.join(1)
@@ -455,16 +508,32 @@ class StationTests(TestCase):
             self.assertEqual(calls.count("save"),int(design))
             self.assertEqual(calls.count("claude"),1+int(upstream=="guide.md"))
             self.assertEqual(len(state["events"]),3)
-            self.assertEqual((folder/("pre-sync-"+p["base"])/"after.png").read_bytes(),(folder/"after.png").read_bytes())
+            if python:
+                self.assertTrue((folder/("pre-sync-"+p["base"])/"cases.json").is_file())
+                self.assertEqual(len(runs),5)
+                self.assertEqual(state["release_sync"]["review"],"fresh" if upstream=="guide.md" else "unchanged")
+            else:
+                self.assertEqual((folder/("pre-sync-"+p["base"])/"after.png").read_bytes(),(folder/"after.png").read_bytes())
         manual = [] if auto and not upstream else ["normal", "draft"]
         self.assertEqual(approvals, ["start", "patch"] + manual + ([] if auto else extra) + ["play"])
         self.assertEqual(len(notes),2)
         self.assertEqual(current[0],5)
         self.assertEqual(dev.git(bare,"rev-parse","refs/heads/task"),pr["head"]["sha"])
-        self.assertEqual(dev.git(root,"diff","--name-only",target[0],"HEAD"),asset if design else "Assets/Example.cs")
+        self.assertEqual(dev.git(root,"diff","--name-only",target[0],"HEAD"),asset if design else target_file)
         if design:
             self.assertEqual((root/other).read_bytes(),b"preserved")
             self.assertIn("m_Color: new",ui.data["serialized"])
+        state=json.loads((folder/"state.json").read_bytes())
+        self.assertEqual(state["verdict"]["checks"] if python else {k:state["verdict"][k] for k in results},results)
+        if python:
+            self.assertIn("[9, 8]  before 1  after 2",ui.data["comparison"])
+            self.assertIn("2 isolated Python cases passed.",pr["body"])
+            self.assertIn("/docs/evidence/fixture/comparison.md",pr["body"])
+            self.assertFalse(list(folder.glob("*.png"))+list(folder.glob("unity*")))
+            shown=json.dumps({k:v for k,v in ui.data.items() if k not in ("worktree",)})
+            for word in ("Unity","Editor","Android",".png"):
+                self.assertNotIn(word,pr["body"]+shown)
+            return
         self.assertEqual(http(srv,"/after")[0],200)
         self.assertTrue((folder/"activity.json").is_file())
 

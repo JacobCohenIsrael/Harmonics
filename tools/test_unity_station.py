@@ -7,6 +7,7 @@ from board_connections import ReadError
 import development as dev
 from development_shift import grant_key
 from test_development import image, SOURCE
+import unity_evidence
 import unity_station as station
 
 
@@ -21,7 +22,7 @@ class NativeTests(TestCase):
                                       route=dict(queue="Q",trigger="Ready",gate="Test",steps=[
                                           dict(stage=stage, worker="Auto") for stage in ("Work","Review")])),
                                s=dict(applied=1, consumed=dict(apply={}), binding="fixture", updated=dev.hashes(SOURCE),
-                                      original=dict(before=dev.png(root/"before.png")), patch=dev.digest("example")))
+                                      original=dict(before=unity_evidence.png(root/"before.png")), patch=dev.digest("example")))
         self.shift.flow.events = [dict()]
         self.shift.checkout.snapshot.return_value = SOURCE
         self.plan = station.plan(self.shift, b"trusted", 12, 34, "Class")
@@ -53,7 +54,7 @@ class NativeTests(TestCase):
 
         def inputs(op):
             return dict(patch=self.plan["patch"], source=self.plan["source"],
-                        evidence=dev.evidence(self.shift.folder, self.shift.p))
+                        evidence=unity_evidence.evidence(self.shift.folder, self.shift.p))
 
         self.shift.inputs.side_effect = inputs
         with mock.patch("unity_station.editor", side_effect=editor):

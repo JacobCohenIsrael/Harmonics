@@ -5,6 +5,7 @@ import json
 from board_connections import require
 import development as dev
 import project
+import project_checks
 from stage_flow import Journal, route_names
 from trello_drill import private_file
 
@@ -26,21 +27,15 @@ def preview(name, info, policy):
     require(datetime.fromisoformat(policy["issued"]) < expiry <= datetime.now(timezone.utc)
             and private_file("development", name) == policy and private_file("stations", name) == info
             and policy == dict(info["job"], issued=policy["issued"], expires=policy["expires"])
-            and not any((folder/f).exists() for f in ("revoked","after.png","after.txt","tests.json")),
+            and not (folder/"revoked").exists(),
             "Expected an expired, unchanged shift without verification results")
     state = Journal(folder/"state.json", policy).state
     eligible(state, policy)
+    checks = project_checks.adapter(folder, policy)
     require(dev.digest((folder/"change.diff").read_text(encoding="utf-8")) == state["patch"]
-            and dev.digest((folder/"after.cs").read_bytes()) == info["after"]
-            and dev.png(folder/"before.png") == state["original"]["before"]
-            and dev.passed(folder/"baseline.json", policy["tests"]) == state["original"]["baseline_tests"]
             and dev.hashes(dev.Checkout(policy).snapshot()) == state["updated"], "Verification inputs changed")
-    if "design" in policy:
-        import design_handoff as design
-        design.verify(policy)
-        require(dev.digest(design.exact(state["proposal"], policy["design"])) == state["patch"]
-                and dev.digest((folder/"serialized.diff").read_text(encoding="utf-8")) == state["serialized"],
-                "Selected treatment or serialized patch changed")
+    checks.renewable(info, state)
+    checks.unchanged(state)
     return dev.digest(["resume-verification", name, info, policy, state, 3600]), state
 
 
@@ -65,12 +60,8 @@ def handoff_preview(name, info, policy):
             (s.get("reviewed") or sync.get("phase")=="review") and
             dev.hashes(dev.Checkout(dict(policy,base=base)).snapshot()) == s["updated"]
             and dev.digest((folder/"change.diff").read_text(encoding="utf-8")) == s["patch"]
-            and dev.evidence(folder,policy) == s["verified"], "Handoff revision or evidence changed")
-    if "design" in policy:
-        import design_handoff as design
-        design.verify(policy)
-        require(dev.digest((folder/"serialized.diff").read_text(encoding="utf-8")) == s["serialized"],
-                "Serialized changes no longer match")
+            and project_checks.adapter(folder,policy).evidence(s) == s["verified"], "Handoff revision or evidence changed")
+    project_checks.adapter(folder,policy).unchanged(s)
     return dev.digest(["resume-handoff",name,info,policy,s,3600]),s
 
 
@@ -83,7 +74,7 @@ def renew(name, info, policy, key, *, handoff=False):
     archive = folder/("renewal-"+expected)
     archive.mkdir(mode=0o700, exist_ok=False)
     dev.atomic(archive/"profile.json", profile.read_bytes())
-    for file in ("state.json", "activity.json", "after-compile.json", "after-compiler-state.json"):
+    for file in ("state.json", "activity.json", *project_checks.kind(policy).archived):
         if (folder/file).exists():
             dev.atomic(archive/file, (folder/file).read_bytes())
     require(json.loads((archive/"profile.json").read_text(encoding="utf-8-sig")) == policy

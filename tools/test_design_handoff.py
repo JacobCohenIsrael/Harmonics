@@ -25,7 +25,7 @@ class HandoffTests(TestCase):
     def test_both_renders_must_match(self):
         rows = [dict(self.style, key=n, lines=1, clipped=False, hidden=True, pointSize=42) for n in range(2)]
         for right in (True, False):
-            with mock.patch.object(dev,"png",side_effect=[dict(sha256="first"),dict(sha256="second" if right else "other")]):
+            with mock.patch("unity_evidence.png",side_effect=[dict(sha256="first"),dict(sha256="second" if right else "other")]):
                 if right:
                     handoff.validate_pair(Path("."),self.policy,"after",json.dumps(rows))
                 else:

@@ -16,7 +16,7 @@ class ReviewHandoffTest(TestCase):
                       patch="patch",evidence="images",editor="passed",device="waived")
         state = dict(binding="binding",patch="patch",reviewed=dict(patch="patch",evidence="images"),
                      draft=dict(head=self.v["head"],number=22,url=self.url,confirmed="time"))
-        self.job = SimpleNamespace(info={"repo":"org/game"},s=state,j=mock.Mock(),allowed=mock.Mock(),
+        self.job = SimpleNamespace(info={"repo":"org/game"},p={},s=state,j=mock.Mock(),allowed=mock.Mock(),
                                    checkout=SimpleNamespace(p={}))
         self.pr = dict(number=22,html_url=self.url,node_id="PR_22",draft=True,auto_merge=None,
                        base=dict(repo=dict(full_name="org/game")))

@@ -14,8 +14,19 @@ async function request(path,body){
   return r;
 }
 function error(message){put("error",message);show("error",true);show("loader",false);el("yes").disabled=true}
+const verdicts=()=>[...el("verdict").querySelectorAll("select")];
+function choices(checks){
+  el("verdict").replaceChildren(...checks.map(check=>{
+    const label=node("label",check.label),select=document.createElement("select");
+    select.name=check.id;select.onchange=valid;
+    for(const [value,text] of [["","Select a result"],["passed","Passed on this revision"],["waived","Explicitly waive"]]){
+      const option=node("option",text);option.value=value;select.append(option);
+    }
+    label.append(select);return label;
+  }));
+}
 function valid(){
-  el("yes").disabled=sending||!state.gate||(state.gate.kind==="play"&&(!el("editor").value||!el("device").value));
+  el("yes").disabled=sending||!state.gate||(state.gate.kind==="play"&&!verdicts().every(x=>x.value));
 }
 function tick(){
   const ms=expires-Date.now();
@@ -35,22 +46,22 @@ function render(s){
     li.append(node("b",done?"✓":i+1),node("span",label));return li;
   }));
   const gate=s.gate;
-  if(gate?.nonce!==state.gate?.nonce){el("device").value="";el("editor").value=""}
+  if(gate?.nonce!==state.gate?.nonce)choices(s.acceptance||[]);
   put("kind",gate?.kind==="feedback"?"PLAYTESTING":gate?"PERMISSION REQUEST":s.mode==="complete"?"HANDOFF CONFIRMED":"STATION STATUS");
   put("action",gate?.title||s.message||"Connecting");
   put("detail",gate?.detail||(s.mode==="blocked"?"No automatic retry. Inspect the station log and current source before restarting.":s.mode==="complete"?"The card is at the final pilot gate. No merge was requested.":s.mode==="working"?"You can leave this tab open. Updates appear automatically.":"No new operations will start."));
-  show("openplay",!!s.can_playtest&&["feedback","play"].includes(gate?.kind));
+  put("openproject",s.playtest||"");show("openplay",!!s.playtest&&!!s.can_playtest&&["feedback","play"].includes(gate?.kind));
   show("confirm",!!gate&&gate.kind!=="feedback");show("verdict",gate?.kind==="play");
   if(gate){put("yes",gate.action);put("key","One use · "+gate.binding.slice(0,12));el("key").title=gate.binding}
   put("description",s.description);
   show("design",!!s.treatment&&!s.after);
   put("style",s.treatment||"");
   show("saved",!!s.serialized);put("actual",s.serialized||"");
-  put("inputs",[s.brief,"","Allowed edits",...s.files,...(s.preserved?["","Preserve unchanged",...s.preserved]:[]),"","Additional context",...s.context,"","Unity · GPU batch mode · managed by this station",s.worktree,s.repo+" → "+s.target,"Base "+s.base,"Operator "+s.operator].join("\n"));
+  put("inputs",[s.brief,"","Allowed edits",...s.files,...(s.preserved?["","Preserve unchanged",...s.preserved]:[]),"","Additional context",...s.context,"",s.runtime,s.worktree,s.repo+" → "+s.target,"Base "+s.base,"Operator "+s.operator].join("\n"));
   show("diff",gate?.kind==="patch");show("pdetail",!!s.patch&&gate?.kind!=="patch");
   put("changes",s.patch||"");put("oldpatch",s.patch||"");
   show("publication",gate?.kind==="draft");put("body",s.draft_body||"");
-  show("evidence",!!s.after);put("caption",s.capture+(s.after?.count?" · "+s.after.count+" tests passed":""));
+  show("evidence",!!s.after);show("pictures",!!s.pictures);show("comparison",!!s.comparison);put("comparison",s.comparison||"");put("caption",s.capture+(s.after?.count?" · "+s.after.count+" checks passed":""));
   el("workers").replaceChildren(...s.workers.map((profile,i)=>{
     const name=profile.actor, actual=s.results.findLast(r=>r.role===profile.role)??s.results[i];
     const item=document.createElement("div"), detail=document.createElement("div");
@@ -71,7 +82,7 @@ async function refresh(){
       const refs=await Promise.all(["reference0","reference1"].map(async n=>(await request("/"+n)).blob()));
       refs.forEach((b,i)=>el("reference"+i).src=URL.createObjectURL(b));
     }
-    if(s.after&&loaded!==s.base){
+    if(s.after&&s.pictures&&loaded!==s.base){
       for(const name of ["before","after"]){
         const image=await (await request("/"+name)).blob();
         if(el(name).src.startsWith("blob:"))URL.revokeObjectURL(el(name).src);
@@ -84,21 +95,20 @@ async function refresh(){
     const next=JSON.stringify(s);if(last!==next){render(s);last=next}else valid();
   }catch(e){error(e.message)}
 }
-async function decide(stop,openEditor=false){
+async function decide(stop,openProject=false){
   if(sending)return;
   const g=state.gate;
   if(stop&&!confirm("Stop the shift? An operation already in progress may finish. No further actions will be authorized."))return;
   if(!stop&&!g)return;
   const payload=stop?{stop:true}:{nonce:g.nonce,binding:g.binding};
-  if(openEditor)payload.open_editor=true;
-  else if(!stop&&g.kind==="play"){payload.editor=el("editor").value;payload.device=el("device").value}
+  if(openProject)payload.open_playtest=true;
+  else if(!stop&&g.kind==="play")payload.checks=Object.fromEntries(verdicts().map(x=>[x.name,x.value]));
   sending=true;valid();
   try{await request("/decision",payload)}catch(e){error(e.message)}
   finally{sending=false;last="";await refresh()}
 }
-el("openeditor").onclick=()=>decide(false,true);
+el("openproject").onclick=()=>decide(false,true);
 el("yes").onclick=()=>decide(false);el("stop").onclick=()=>decide(true);
-el("editor").onchange=el("device").onchange=valid;
 setInterval(tick,1000);
 async function poll(){await refresh();setTimeout(poll,1500)}
 poll();

@@ -13,6 +13,7 @@ import board_monitor
 import development as dev
 import project
 import trello_read as reader
+import acceptance_checks
 from board_connections import ReadError, require
 from development_shift import Development, consume, grant_key
 from stage_flow import utc
@@ -57,12 +58,16 @@ def check_decision(plan, sample, gate, target):
 
 
 class Acceptance(Development):
+    @property
+    def accepts(self):
+        return acceptance_checks.of(self.p)
+
     def inspect(self, args):
         self.allowed()
         require(self.flow.complete and not self.s.get("running") and not self.s.get("pending") and
                 not self.s.get("inflight") and self.s.get("reviewed") and "handoff" in self.s["consumed"] and
                 self.s["reviewed"]["patch"] == self.s["patch"] and
-                self.s["reviewed"]["evidence"] == dev.evidence(self.folder, self.p),
+                self.s["reviewed"]["evidence"] == self.checks.evidence(self.s),
                 "Missing or stale handoff")
         self.validate(self.route["gate"])
         entry = self.gate_entry()
@@ -79,7 +84,7 @@ class Acceptance(Development):
         head = verified_head(self.checkout.p, self.s, pr, args.base)
         return dict(pr_action="ready-for-review", pr=pr["html_url"], head=head, base=args.base, patch=self.s["patch"], entry=entry,
                     destination=args.destination, list_id=args.list_id, human=args.human,
-                    editor=args.editor, device=args.device, evidence=self.s["reviewed"]["evidence"])
+                    evidence=self.s["reviewed"]["evidence"], **self.accepts.pack(args.checks))
 
     def show_gate(self, verdict, phase):
         dest = verdict["destination"]
@@ -102,6 +107,7 @@ class Acceptance(Development):
                 args.list_id not in self.p["lists"].values() and re.fullmatch("[0-9a-f]{24}", args.list_id) and
                 re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repo) and args.number > 0 and
                 0 < len(args.human.strip()) <= 100, "Invalid PR or destination")
+        self.accepts.complete(self.accepts.pack(args.checks))
         verified = self.inspect(args)
         key = grant_key(self.p, self.s, "accept", verified)
         if not args.approve:
@@ -131,13 +137,18 @@ def main():
     for field in ("repo", "base", "destination", "list-id", "human"):
         p.add_argument("--" + field, required=True)
     p.add_argument("--number", type=int, required=True)
-    p.add_argument("--editor", choices=("passed", "waived"), required=True)
-    p.add_argument("--device", choices=("passed", "waived"), required=True)
+    p.add_argument("--check", action="append", default=[], metavar="ID=RESULT",
+                   help="passed or waived, once for every acceptance check in the job")
+    for field in ("editor", "device"):
+        p.add_argument("--" + field, choices=acceptance_checks.RESULTS, help="Same as --check " + field + "=RESULT")
     p.add_argument("--approve", help="Digest from local preview after explicit human approval")
     args = p.parse_args()
     require(re.fullmatch("[a-zA-Z0-9_-]+", args.name), "Invalid job")
     with board_monitor.exclusive(project.HOME/"trello-reader") as stop:
-        Acceptance(args.name, stop).accept(args)
+        job = Acceptance(args.name, stop)
+        args.checks = acceptance_checks.parse(
+            args.check + [f"{k}={getattr(args, k)}" for k in ("editor", "device") if getattr(args, k)], job.accepts)
+        job.accept(args)
 
 
 if __name__ == "__main__":

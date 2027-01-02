@@ -6,7 +6,8 @@ from unittest import TestCase, mock
 
 from board_connections import ReadError
 from station_web import Panel
-from standalone import same_test_output, Live
+from standalone import Live
+from unity_checks import same_test_output
 from unity_host import UnityHost, PROBE
 
 
@@ -140,7 +141,7 @@ class HostTests(TestCase):
 class ManualTests(TestCase):
     def test_playtest_action_is_separate_from_approvals(self):
         p = Panel({})
-        req = dict(nonce="one",binding="input",open_editor=True)
+        req = dict(nonce="one",binding="input",open_playtest=True)
         for kind,allowed in [("patch",True),("draft",False),("normal",True),("start",True)]:
             p.update(mode="waiting",gate=dict(kind=kind,nonce="one",binding="input"),can_playtest=allowed)
             with self.assertRaises(ReadError):
@@ -149,7 +150,7 @@ class ManualTests(TestCase):
             p.answer=None
             p.update(mode="waiting",gate=dict(kind=kind,nonce="one",binding="input"),can_playtest=True)
             with self.assertRaises(ReadError):
-                p.decide(dict(req,editor="passed"))
+                p.decide(dict(req,checks={}))
             p.decide(req)
             self.assertEqual(p.answer,req)
             with self.assertRaises(ReadError):
@@ -157,7 +158,7 @@ class ManualTests(TestCase):
 
     def test_launch_prompts_again_and_does_not_publish(self):
         job=mock.Mock(s={"reviewed":True})
-        job.ui.ask.side_effect=[{"open_editor":True},{"nonce":"fresh"}]
+        job.ui.ask.side_effect=[{"open_playtest":True},{"nonce":"fresh"}]
         job.host.playtest.return_value=71
         self.assertEqual(Live.human_gate(job,lambda:True,"question"),{"nonce":"fresh"})
         self.assertEqual(job.s["playtest_pid"],71)

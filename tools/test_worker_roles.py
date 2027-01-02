@@ -94,7 +94,13 @@ class Assignments(TestCase):
         report = {}
         draft.job = SimpleNamespace(p=dict(capture="C"), s=dict(patch="c"*64, reports=[{}, report],
                                     reviewed=dict(evidence=dict(tests=dict(count=1)))))
+        draft.job.checks = checks.adapter(None, draft.job.p)
         before = draft.body("a"*40)
+        self.assertEqual(before.split("## Before and after")[1].split("\n- Independent")[0],
+                         "\n\nC\n\n| Before | After |\n| --- | --- |\n"
+                         "| ![Before](https://github.com/org/app/blob/"+"a"*40+"/docs/before.png?raw=true) | "
+                         "![After](https://github.com/org/app/blob/"+"a"*40+"/docs/after.png?raw=true) |\n\n"
+                         "## Verification\n\n- 1 focused Unity Editor tests passed.")
         self.assertIn("- Independent source review passed.\n", before)
         report["independence"] = "cross-model"
         self.assertEqual(draft.body("a"*40), before.replace("review passed.", "review passed (cross-model)."))

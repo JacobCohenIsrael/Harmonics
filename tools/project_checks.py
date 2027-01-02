@@ -5,33 +5,139 @@ import re
 import subprocess
 from uuid import uuid4
 
-from board_connections import require
+from board_connections import ReadError, require
 import development as dev
 
 
-class UnityChecks:
-    """Existing Editor verification supplies pinned reports and screenshots."""
+class ProjectChecks:
+    """Everything the station asks of a project type. The pipeline never names an engine, language or file type.
+
+    A project type verifies an exact patch, supplies evidence a person can compare, and describes both in
+    plain text. It cannot authorize anything, add a board or GitHub operation, or run a command from a job.
+    """
+    label = "Project"
+    runtime = ""                    # Where verification runs, shown in the dashboard
+    acceptance = None               # Default acceptance checks. None means the job must list them
+    evidence_dir = "docs/evidence/"  # Evidence is kept in the PR's commit history only
+    launch = None                   # Button label when this station can open the project for a playtest
+    intro = ""                      # Opening line of the draft
+    outputs = ()                    # Verification files that a new base makes stale
+    archived = ()                   # Files worth keeping with a renewal
+    start = "verify the baseline"
+    apply_request = ("Apply this patch?", "Apply and verify", "Review the entire diff below. This allows the station "
+                     "to write those exact changes and repeat the configured verification. No commit or push.")
+    play = "Check the acceptance criteria on this card."
 
     def __init__(self, folder, policy):
         self.folder, self.policy = folder, policy
+        self.caption = policy.get("capture", self.label + " results before and after the change.")
+
+    # Source scope
+    @staticmethod
+    def sources(policy):
+        raise NotImplementedError
+
+    @staticmethod
+    def limit(policy, name):
+        return 300000
+
+    @staticmethod
+    def dependencies(root, policy):
+        """Check pinned inputs outside the editable files."""
+
+    @staticmethod
+    def background(root, policy):
+        return set()
+
+    # Verification
+    def station(self, info):
+        """Refuse an unsuitable station policy before any work starts."""
+
+    def prepare(self, info, ui):
+        """Load reference material before the first decision."""
+
+    def host(self, root, notify, check):
+        """The local process that verification uses, if any."""
+        return NoHost()
+
+    def idle(self, root):
+        """Nothing else uses the checkout."""
+        return True
 
     def baseline(self):
-        p = self.policy
-        return dict(before=dev.png(self.folder/"before.png"),
-                    baseline_tests=dev.passed(dev.test_file(self.folder, p, "baseline"), p["tests"]))
+        raise NotImplementedError
+
+    def verify(self, job, before):
+        raise NotImplementedError
 
     def applied(self, job, original, updated):
-        # The Unity station manages its own Editor lifecycle after application.
-        pass
+        """Called after the approved patch is written."""
 
     def evidence(self, state):
-        result = dev.evidence(self.folder, self.policy)
-        require(dev.test_file(self.folder, self.policy, "tests").stat().st_mtime_ns >= state["applied"] and
-                (self.folder/"after.png").stat().st_mtime_ns >= state["applied"], "Stale evidence")
-        return result
+        raise NotImplementedError
+
+    def same_result(self, old, new):
+        """Whether a repeated verification gives the reviewer the same inputs."""
+        return old == new
+
+    def unchanged(self, state):
+        """Recheck stored inputs that are neither sources, patch nor evidence."""
+
+    def renewable(self, info, state):
+        """Check the saved inputs of an applied patch that has no verification results yet."""
+        raise NotImplementedError
+
+    # Implementation and review. A project type may narrow these, never widen them.
+    def propose(self, job, edits):
+        return edits()
+
+    def install(self, job, edits):
+        return edits()
+
+    def proposed(self, state, data):
+        updated, diff = dev.propose(data, self.policy["files"], state["proposal"])
+        require(dev.digest(diff) == state["patch"] and dev.hashes(updated) == state["updated"], "Proposal changed")
+
+    def review_task(self, job, source, diff, count):
+        return dev.request(job.checkout.p, source, dict(diff=diff, tests=count))
+
+    # What people see
+    def show(self, ui):
+        """Publish saved evidence to the dashboard."""
 
     def comparison(self, state):
-        dev.comparison(self.folder, self.policy, state["patch"])
+        raise NotImplementedError
+
+    def artifacts(self, state):
+        """Name and exact bytes of each evidence file that the draft links to."""
+        raise NotImplementedError
+
+    def links(self):
+        return [("Comparison", "comparison.md")]
+
+    def section(self, url):
+        return self.caption + "\n\n" + " · ".join(f"[{label}]({url}/{name})" for label, name in self.links())
+
+    def result(self, count):
+        return f"{count} checks passed."
+
+    def brief(self, count):
+        return self.result(count)
+
+
+class NoHost:
+    """Verification that leaves no process behind."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def close(self):
+        pass
+
+    def playtest(self):
+        raise ReadError("This project type has nothing to launch")
 
 
 # Only the source of one approved module and case inputs reach the container.
@@ -74,11 +180,18 @@ def run_cases(image, source, function, inputs):
     return values
 
 
-class PythonCases:
+class PythonCases(ProjectChecks):
     """Compare a single pure Python function with trusted input/output examples."""
+    label = "Python"
+    runtime = "Python · isolated container without network"
+    outputs = ("cases.json",)
+    start = "run the cases on the current code"
+    apply_request = ("Apply this patch?", "Apply and verify", "Review the entire diff below. This allows the station "
+                     "to write those exact changes and run the configured cases on both versions in isolated "
+                     "containers. No commit or push.")
 
     def __init__(self, folder, policy):
-        self.folder = folder
+        super().__init__(folder, policy)
         self.spec = policy["verification"]
         require(len(policy.get("files", [])) == 1, "Expected one Python file")
         self.file = policy["files"][0]
@@ -92,8 +205,35 @@ class PythonCases:
                         and isinstance(c["args"], list) for c in cases)
                 and len(json.dumps(cases, allow_nan=False)) <= 32000, "Invalid Python verification profile")
 
+    @staticmethod
+    def sources(policy):
+        require(len(policy["files"]) == 1 and policy["files"][0].endswith(".py")
+                and all(n.endswith((".md", ".py")) for n in policy["context"]), "Invalid Python source scope")
+
     def baseline(self):
         return {"verification": dev.digest(self.spec)}
+
+    def verify(self, job, before):
+        data = job.checkout.baseline() if before else job.checkout.snapshot()
+        if before:
+            job.ui.event("Running the cases on the current code")
+            values = run_cases(self.spec["image"], dev.text(data[self.file]), self.spec["function"],
+                               [c["args"] for c in self.spec["cases"]])
+            correct = sum(dev.digest(v) == dev.digest(c["expected"])
+                          for v, c in zip(values, self.spec["cases"], strict=True))
+            job.ui.event(f"{correct} of {len(values)} cases pass before the change")
+            return
+        if not (self.folder/"cases.json").exists():
+            # A new base made the earlier report stale. Compare again with the committed version.
+            job.ui.event("Repeating the cases on both versions")
+            original = dict(data)
+            original[self.file] = subprocess.run(
+                ["git", "-C", str(job.checkout.root), "cat-file", "blob", "HEAD:"+self.file],
+                check=True, timeout=45, stdout=subprocess.PIPE).stdout
+            self.applied(job, original, data)
+        self.evidence(job.s)
+        self.show(job.ui)
+        job.ui.event(f"{len(self.spec['cases'])} cases passed · before and after recorded")
 
     def applied(self, job, original, updated):
         cases = self.spec["cases"]
@@ -118,6 +258,35 @@ class PythonCases:
                 and report["source"] == state["updated"] and report["profile"] == dev.digest(self.spec),
                 "Python evidence missing or changed")
         return dict(tests=dict(count=len(report["cases"]), sha256=state["case_report"]))
+
+    def renewable(self, info, state):
+        self.evidence(state)
+
+    def rows(self):
+        report = json.loads((self.folder/"cases.json").read_bytes())
+        return report, list(zip(report["cases"], report["before"], report["after"], strict=True))
+
+    def show(self, ui):
+        if (self.folder/"cases.json").exists():
+            report, rows = self.rows()
+            lines = [f"{json.dumps(c['args'])}  before {json.dumps(a)}  after {json.dumps(b)}" for c, a, b in rows]
+            ui.update(after=dict(count=len(rows)), comparison="\n".join(lines))
+
+    def artifacts(self, state):
+        self.evidence(state)
+        _, rows = self.rows()
+
+        def cell(value):
+            text = html.escape(json.dumps(value, sort_keys=True))
+            return "<code>" + re.sub(r"([|`*_\[\]\\~])", lambda m: f"&#{ord(m[0])};", text) + "</code>"
+
+        lines = [f"# {self.spec['function']}", "", f"Patch {state['patch'][:12]}", "",
+                 "| Arguments | Before | After | Expected |", "| --- | --- | --- | --- |"]
+        lines += ["| " + " | ".join(map(cell, (c["args"], a, b, c["expected"]))) + " |" for c, a, b in rows]
+        return {"comparison.md": ("\n".join(lines) + "\n").encode()}
+
+    def result(self, count):
+        return f"{count} isolated Python cases passed."
 
     def comparison(self, state):
         self.evidence(state)
@@ -160,5 +329,14 @@ td:nth-child(3),th:nth-child(3){{background:#e2f7ef;color:#116040}}small{{color:
         dev.atomic(self.folder/"comparison.html", page.encode())
 
 
+def kind(policy):
+    """Find the project type. Optional integrations load only for the jobs that use them."""
+    name = dev.project_kind(policy)
+    if name == "unity":
+        from unity_checks import UnityChecks
+        return UnityChecks
+    return {"python-cases": PythonCases}[name]
+
+
 def adapter(folder, policy):
-    return {"unity": UnityChecks, "python-cases": PythonCases}[dev.project_kind(policy)](folder, policy)
+    return kind(policy)(folder, policy)

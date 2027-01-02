@@ -2,16 +2,12 @@
 from datetime import datetime, timezone
 import difflib
 import hashlib
-import html
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import struct
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ET
-import zlib
 
 from board_connections import require
 import worker_cli
@@ -51,28 +47,29 @@ def safe_path(root, name, limit=300000, *, dependency=False):
 
 
 def permitted_background(root, policy):
-    """Only explicitly pinned, unrelated tracked assets may remain unstaged."""
-    preserved = policy.get("design", {}).get("preserve", {})
-    for name, expected in preserved.items():
-        require(name.startswith("Assets/") and name.endswith(".asset") and
-                name not in policy["files"] + policy["context"] and
-                digest(safe_path(root, name, 64000000).read_bytes()) == expected,
-                "Pre-existing worktree edits changed")
-    return set(preserved)
+    """Tracked files outside the task that the project type allows to stay modified."""
+    return project_type(policy).background(root, policy)
 
 
 def read_sources(root, policy):
-    return {n:safe_path(root, n, 2000000 if "design" in policy and n in policy["files"] else 300000).read_bytes()
+    limit = project_type(policy).limit
+    return {n:safe_path(root, n, limit(policy, n)).read_bytes()
             for n in policy["files"] + policy["context"]}
 
 
 def project_kind(policy):
+    # Jobs approved before verification profiles existed are Unity jobs.
     if "verification" not in policy:
         return "unity"
     spec = policy["verification"]
-    require(isinstance(spec, dict) and spec.get("kind") == "python-cases" and
-            "design" not in policy and not policy.get("pipeline"), "Unsupported or mixed project verification")
+    require(isinstance(spec, dict) and (spec == {"kind": "unity"} or spec.get("kind") == "python-cases" and
+            "design" not in policy and not policy.get("pipeline")), "Unsupported or mixed project verification")
     return spec["kind"]
+
+
+def project_type(policy):
+    import project_checks
+    return project_checks.kind(policy)
 
 
 class Checkout:
@@ -83,13 +80,7 @@ class Checkout:
         self.context = policy["context"]
         names = self.files + self.context
         require(self.files and len(set(n.casefold() for n in names)) == len(names) <= 32, "Invalid source scope")
-        if project_kind(policy) == "python-cases":
-            require(len(self.files) == 1 and self.files[0].endswith(".py")
-                    and all(n.endswith((".md", ".py")) for n in self.context), "Invalid Python source scope")
-        else:
-            require(((len(self.files) == 1 and self.files[0].startswith("Assets/") and self.files[0].endswith(".prefab"))
-                     if "design" in policy else all(n.endswith(".cs") and n.startswith("Assets/") for n in self.files)) and
-                    all(n.endswith((".md", ".cs")) for n in self.context), "Invalid source scope")
+        project_type(policy).sources(policy)
         require(re.fullmatch("[0-9a-f]{40}", policy["base"]), "Full base revision required")
 
     def snapshot(self):
@@ -106,11 +97,9 @@ class Checkout:
         names = self.files + self.context
         require(set(git(root, "ls-files", "--", *names).splitlines()) == set(names), "Only tracked files allowed")
         data = read_sources(root, self.p)
-        if "design" in self.p:
-            for k, sha in self.p["design"]["approved"]["files"].items():
-                if k not in self.files:
-                    require(digest(safe_path(root, k, 64000000, dependency=True).read_bytes()) == sha, "Design dependency changed")
-        require(sum(len(v) for k,v in data.items() if not k.endswith(".prefab")) <= 300000, "Source selection too large")
+        kind = project_type(self.p)
+        kind.dependencies(root, self.p)
+        require(sum(len(v) for k,v in data.items() if kind.limit(self.p, k) <= 300000) <= 300000, "Source selection too large")
         return data
 
     def baseline(self):
@@ -119,7 +108,7 @@ class Checkout:
         return data
 
     def apply(self, old, new):
-        require("design" not in self.p, "Only the pinned Unity writer may modify a prefab")
+        require("design" not in self.p, "Only the pinned design writer may modify this file")
         require(self.snapshot() == old and set(old) == set(new), "Source changed since preview")
         for name in self.files:
             if old[name] != new[name]:
@@ -184,63 +173,3 @@ def request(policy, source, review=None):
     if review:
         task["review"] = review
     return task
-
-
-def png(path):
-    data = path.read_bytes()
-    require(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) <= 10_000_000, "Invalid PNG")
-    pos, pixels, dim = 8, bytearray(), None
-    while pos + 12 <= len(data):
-        length = int.from_bytes(data[pos:pos+4], "big")
-        kind = data[pos+4:pos+8]
-        end = pos + 8 + length
-        require(end + 4 <= len(data) and zlib.crc32(data[pos+4:end]) == int.from_bytes(data[end:end+4], "big"),
-                "Broken PNG chunk")
-        if kind == b"IHDR":
-            dim = struct.unpack(">II", data[pos+8:pos+16])
-        if kind == b"IDAT":
-            pixels.extend(data[pos+8:end])
-        pos = end + 4
-        if kind == b"IEND":
-            require(pos == len(data) and dim and 32 <= min(dim) and max(dim) <= 8192 and pixels, "Incomplete image")
-            return dict(size=list(dim), sha256=digest(data), image=digest(bytes(pixels)))
-    raise ValueError("Incomplete PNG")
-
-
-def passed(xml, required):
-    require(required and xml.stat().st_size <= 10_000_000, "Missing test specification or oversized results")
-    if xml.suffix == ".json":
-        rows = [json.loads(row) for row in xml.read_text(encoding="utf-8-sig").splitlines() if row.strip()]
-        require(rows and all(row["status"] == "Passed" for row in rows) and
-                set(required) <= {row["fullName"] for row in rows}, "Focused Unity Pipeline tests did not pass")
-        return dict(count=len(rows), sha256=digest(xml.read_bytes()))
-    root = ET.parse(xml).getroot()
-    cases = root.findall(".//test-case")
-    require(root.get("result") == "Passed" and cases and all(x.get("result") == "Passed" for x in cases)
-            and set(required) <= {x.get("fullname") for x in cases}, "Required Unity tests did not pass")
-    return dict(count=len(cases), sha256=digest(xml.read_bytes()))
-
-
-def test_file(folder, policy, stem):
-    return folder / (stem + (".json" if policy.get("pipeline") else ".xml"))
-
-
-def evidence(folder, policy):
-    pair = [png(folder / (stage+".png")) for stage in ("before", "after")]
-    require(pair[0]["size"] == pair[1]["size"] and pair[0]["image"] != pair[1]["image"],
-            "Matched, distinct images required")
-    results = passed(test_file(folder, policy, "tests"), policy["tests"])
-    return dict(before=pair[0], after=pair[1], tests=results)
-
-
-def comparison(folder, policy, revision):
-    parts = "".join(f'<figure><figcaption>{s.title()}</figcaption><img src="{s}.png" alt="{s}"></figure>'
-                    for s in ("before", "after"))
-    page = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            '<title>Playtest evidence</title><style>body{margin:5vw;background:#101622;color:#eef2ff;'
-            'font:18px system-ui}figure{margin:0}main{display:grid;gap:24px;grid-template-columns:'
-            'repeat(auto-fit,minmax(min(360px,100%),1fr))}img{display:block;width:100%;margin-top:12px}'
-            'small{color:#adc5ed}</style><small>HARMONICS / PLAYTEST</small><h1>' + html.escape(policy["title"]) +
-            '</h1><p>' + html.escape(policy["capture"]) + '</p><main>' + parts +
-            '</main><p>Base ' + policy["base"][:12] + ' · Patch ' + revision[:12] + '</p>')
-    atomic(folder / "comparison.html", page.encode())

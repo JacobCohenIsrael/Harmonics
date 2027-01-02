@@ -77,12 +77,12 @@ class Panel:
                     req.get("nonce") == gate["nonce"] and req.get("binding") == gate["binding"],
                     "Stale request")
             fields = {"nonce", "binding"}
-            if req.get("open_editor") is True:
+            if req.get("open_playtest") is True:
                 require(gate["kind"] in ("draft","play","feedback") and self.data.get("can_playtest") is True
-                        and set(req) == fields | {"open_editor"}, "Editor launch unavailable")
+                        and set(req) == fields | {"open_playtest"}, "Playtest launch unavailable")
                 self.answer = req
                 self.data.update(mode="working", gate=None, can_playtest=False)
-                self.event("Human requested the visible Editor")
+                self.event("Human opened the project for playtesting")
                 self.cv.notify_all()
                 return
             require(gate["kind"] != "feedback", "Waiting for the designated tester")
@@ -90,9 +90,11 @@ class Panel:
                 fields.add("choice")
                 require(req.get("choice") in ("A", "B", "C", "none"), "Select a displayed treatment")
             if gate["kind"] == "play":
-                fields.update(("editor", "device"))
-                require(all(req.get(k) in ("passed", "waived") for k in ("editor", "device")),
-                        "Both checks need an explicit verdict")
+                fields.add("checks")
+                results, ids = req.get("checks"), [c["id"] for c in self.data.get("acceptance", [])]
+                require(ids and isinstance(results, dict) and set(results) == set(ids) and
+                        all(results[k] in ("passed", "waived") for k in ids),
+                        "Every check needs an explicit verdict")
             require(set(req) == fields, "Unexpected input")
             self.answer = req
             self.data.update(mode="working", gate=None)

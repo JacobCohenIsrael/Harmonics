@@ -198,7 +198,7 @@ class DevelopmentTests(TestCase):
         h=build()
         def read(args):
             return dict(id=board.ari("card",p["card"]),listId=board.ari("list",str(current[0])*24),boardId=board.ari("board",p["board"]),
-                        name="Title",description="Details",closed=False,complete=False)
+                        name="Title",description="Details",closed=False,complete=False,comments=[])
         transport=self.enterContext(mock.patch("trello_board.codex_apps"))
         transport.return_value.__enter__.return_value=read
         (h.folder/"baseline.xml").write_text(XML)

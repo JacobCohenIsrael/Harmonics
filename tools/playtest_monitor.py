@@ -161,7 +161,6 @@ class Monitor(Acceptance):
         self.qa_cases = qa_cases
         self.watch_key = dev.digest(["playtest-review-v4",self.key,qa_cases])
         self.armed = False
-        self.actor_checked = False
         self.protected = set(self.p["files"] + self.p["context"])
         self.protected.update(self.p.get("design",{}).get("approved",{}).get("files",{}))
         check_release(self.pr,anchor,initial=True,docs=self.docs)
@@ -205,11 +204,13 @@ class Monitor(Acceptance):
         ticket = self.validate(self.route["gate"])
         return ticket, delivery.eligible(self,self.entry,ticket)
 
+    def same_member(self):
+        """The connection's account can change while this runs, so ask before every write."""
+        require(self.board.member() == self.note["author"], "Board account changed")
+
     def pinned(self, items):
         require(self.gate_entry() == self.entry, "Playtesting was restarted")
-        if not self.actor_checked:
-            require(self.board.member() == self.note["author"], "Board account changed")
-            self.actor_checked = True
+        self.same_member()
         # A moving target invalidates the pending plan. Repoll before issuing any write.
         if self.release_head() != self.release:
             raise TemporaryReadError("Release moved during feedback verification")
@@ -253,6 +254,7 @@ class Monitor(Acceptance):
         found = delivery.find(ticket,note)
         if not found and not decision.get("attempted"):
             require(self.armed, "No monitor grant")
+            self.same_member()
             decision["attempted"] = utc()
             self.log.save()
             try:

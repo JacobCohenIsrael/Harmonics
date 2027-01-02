@@ -26,7 +26,7 @@ import verification_renewal as renewal
 from stage_flow import utc
 from station_web import Dashboard, Panel
 from board_job import BoardJob, private_file
-from ticket_board import OPERATIONS, field
+from ticket_board import EARLIER, OPERATIONS, field
 import acceptance_checks
 import project_checks
 
@@ -42,6 +42,10 @@ def scope(info):
     _, stages = ticket_board.bind(p)
     ticket_board.check_id(field(info, "stage_id"))
     ticket_board.identifier(field(info, "ticket_url"))
+    if "tester" in info or EARLIER["tester"] in info:
+        tester = field(info, "tester")
+        require(isinstance(tester, str), "Invalid tester")
+        ticket_board.check_member(tester)
     require("issued" not in p and "expires" not in p and
             info["destination"] == "Ready to Merge" and field(info, "stage_id") not in stages.values(),
             "Invalid station policy")

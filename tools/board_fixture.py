@@ -65,7 +65,7 @@ class TransitionBoard(Board):
         require(re.fullmatch(self.scope["plan"] + r"-\d+|\d{5}", value), "Invalid ticket or status")
 
     def check_member(self, value):
-        require(re.fullmatch(r"person:\d+", value), "Unknown person")
+        require(isinstance(value, str) and re.fullmatch(r"person:\d+", value), "Unknown person")
 
     def identifier(self, url):
         match = re.fullmatch(r"https://tickets\.example\.org/browse/(PLAN-\d+)", url)

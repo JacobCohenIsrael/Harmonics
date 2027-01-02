@@ -83,7 +83,9 @@ class BoardJob:
         self.board.move(self.ticket, self.stage_id(target), self.allowed)
 
     def find(self, snapshot):
-        return next((t for t in snapshot["tickets"] if t["id"] == self.ticket), None)
+        found = [t for t in snapshot["tickets"] if t["id"] == self.ticket]
+        require(len(found) < 2, "Ambiguous source ticket")
+        return found[0] if found else None
 
     def mapped(self, snapshot, stages):
         """Each configured stage must still exist once, under the same name."""

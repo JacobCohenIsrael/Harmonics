@@ -135,7 +135,7 @@ class MergeMonitor(AcceptedHandoff):
         ends = {label:self.stage_id(label) for label in (self.verdict["destination"],"Done")}
         require(self.mapped(snap,ends), "Board stages changed")
         item = self.find(snap)
-        require(item, "Missing source ticket")
+        require(item, "Missing or ambiguous source ticket")
         stage = next((label for label,key in ends.items() if key == item["stage"]),None)
         require(stage, "Unexpected ticket stage")
         # A board can set the completion flag when a ticket enters Done.

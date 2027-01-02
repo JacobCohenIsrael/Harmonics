@@ -15,7 +15,7 @@ class PlaytestDeliveryTests(TestCase):
         self.tester="ari:cloud:trello::user/"+"b"*24
         self.comments=[]
         self.report=dict(number=19,head="1"*40,images="2"*40)
-        self.job=mock.Mock(info=dict(summary="Preview",tester_ari=self.tester),
+        self.job=mock.Mock(info=dict(summary="Preview",tester=self.tester),
                            p=dict(capture="Matched pair"),route=dict(gate="Test"),
                            s=dict(draft=self.report,verified=dict(tests=dict(count=5))))
         self.job.checks=project_checks.adapter(None,self.job.p)

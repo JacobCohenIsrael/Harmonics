@@ -83,9 +83,11 @@ class TrelloBoard(Board):
             card = read({"cardIdOrUrl": self.ari("card", ticket)})
         require(card["id"] == self.ari("card", ticket) and card["boardId"] == self.ari("board", self.scope["board_id"]),
                 "Different Trello card or board")
+        # An absent history must never look like an empty one.
+        require(isinstance(card.get("comments"), list), "Trello returned the card without its comments")
         return dict(id=ticket, stage=self.local("list", card["listId"]), title=card["name"],
                     description=card["description"], url=card.get("shortUrl"), closed=card["closed"],
-                    complete=card.get("complete"), comments=card.get("comments", []),
+                    complete=card.get("complete"), comments=card["comments"],
                     more_comments=card.get("commentsHasMore", False))
 
     def last_move(self, ticket):

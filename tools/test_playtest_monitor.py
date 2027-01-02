@@ -294,6 +294,9 @@ class MonitorTests(TestCase):
         m.info = dict(destination="Merge",list_id="list")
         m.route = dict(gate="Test")
         m.record, m.log = {}, mock.Mock()
+        # Tests never reach a signed-in account.
+        self.enterContext(mock.patch("trello_board.codex_apps",side_effect=AssertionError("Live connection")))
+        m.board = mock.Mock(**{"member.return_value":"tester"})
         self.items = [dict(id="one",text="Approved")]
         self.card = dict(comments=[])
         m.read = mock.Mock(side_effect=lambda:(self.card,list(self.items)))
@@ -404,6 +407,7 @@ class MonitorTests(TestCase):
         m.p.update(card="c"*24)
         m.stages = {"Test":"1"*24}
         m.board = TrelloBoard(dict(board_id="a"*24,workspace_id="b"*24),"mcp")
+        self.enterContext(mock.patch.object(TrelloBoard,"member",return_value="tester"))
         m.s = dict(binding="job",halted=False,patch="patch",reviewed={"evidence":"pair"})
         m.j = mock.Mock(state=m.s)
         m.validate = mock.Mock()

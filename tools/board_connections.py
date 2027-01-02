@@ -134,7 +134,10 @@ def codex_apps(tool, action):
             process.stdin.flush()
             deadline = time.monotonic() + 45
             while number:
-                reply = responses.get(timeout=max(0, deadline - time.monotonic()))
+                try:
+                    reply = responses.get(timeout=max(0, deadline - time.monotonic()))
+                except queue.Empty:
+                    raise TemporaryReadError("Codex Apps did not answer in time") from None
                 if not reply:
                     raise TemporaryReadError("Codex Apps connection closed")
                 if "method" in reply:

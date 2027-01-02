@@ -76,10 +76,10 @@ class Study:
         require(private_file("designs",self.name)==p and source(p)==p["files"], "Scope changed")
         require(not (self.folder/"revoked").exists(), "Study revoked")
         if board:
-            source,ticket,stage=self.place()
-            source.needs("ticket")
-            require(source.watched(), "Different project")
-            c=source.ticket(ticket)
+            home,ticket,stage=self.place()
+            home.needs("ticket")
+            require(home.watched(), "Different project")
+            c=home.ticket(ticket)
             require(c["id"]==ticket and c["title"]==p["title"] and c["stage"]==stage and
                     c["description"]==p["description"] and
                     c["closed"] is False and c["complete"] is False and c["url"]==p["url"],

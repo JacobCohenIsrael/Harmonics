@@ -122,7 +122,7 @@ def eligible(job, entry, ticket):
     return sorted([dict(id=c["id"],date=c["date"],text=c["text"]) for c in ticket["comments"]
                    if (c.get("author") or {}).get("id")==note["tester"] and c["id"]!=note["id"]
                    and datetime.fromisoformat(c["date"])>since and c["text"].strip()
-                   and not c["text"].strip().startswith(SIGN)],key=lambda c:(c["date"],c["id"]))
+                   and not c["text"].strip().startswith(SIGN)],key=lambda c:(datetime.fromisoformat(c["date"]),c["id"]))
 
 
 def collect(job, preview, unchanged):

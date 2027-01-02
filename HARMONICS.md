@@ -575,8 +575,8 @@ previous snapshot on the dashboard, so check its timestamp.
   sent once. The caller reads the board back to confirm it. An unconfirmed write
   stops the job for inspection.
 
-Private files use neutral field names. Files written for Trello keep working with
-their earlier names, and their approvals and journals stay valid. Do not use both
+Private files use neutral field names, and `tester` for the trusted tester. Files
+written for Trello keep working with their earlier names, and their approvals and journals stay valid. Do not use both
 names of one field in the same file.
 
 | Field | Earlier Trello name |
@@ -586,7 +586,6 @@ names of one field in the same file.
 | stages | lists |
 | ticket_url | card_url |
 | stage_id | list_id |
-| tester | tester_ari |
 
 `--stage-id`, `--done-stage` and `--github-review-done-stage` replace the options
 that end in `list-id` or `done-list`. The earlier options still work.

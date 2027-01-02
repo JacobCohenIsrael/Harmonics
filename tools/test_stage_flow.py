@@ -103,7 +103,7 @@ class AdapterTest(TestCase):
         self.runner = drill.Drill("sample", self.stop)
         self.card = {"id": self.runner.board.ari("card", "c"*24), "boardId": self.runner.board.ari("board", "a"*24),
                      "listId": self.runner.board.ari("list", "e"*24), "closed": False, "name": self.grant["title"],
-                     "description": "Fixture"}
+                     "description": "Fixture", "comments": []}
         self.channel = self.apps.return_value.__enter__.return_value
         self.channel.return_value = self.card
 

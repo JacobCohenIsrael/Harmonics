@@ -13,7 +13,7 @@ import board_monitor
 import development as dev
 import project
 import acceptance_checks
-from board_connections import ReadError, require
+from board_connections import ReadError, TemporaryReadError, require
 from board_job import BoardJob, decision_for
 from development_shift import Development, consume, grant_key
 from stage_flow import utc
@@ -122,8 +122,14 @@ class Acceptance(Development):
         self.s["verdict"] = verified
         consume(self.j, "accept", key, args.approve)
         self.stages = {**self.stages, args.destination: args.stage_id}
-        BoardJob.move(self, args.destination)
-        self.validate(args.destination)
+        try:
+            BoardJob.move(self, args.destination)
+        except TemporaryReadError:
+            pass  # The move may have arrived. The read below settles it, and nothing sends it again.
+        try:
+            self.validate(args.destination)
+        except ReadError as error:
+            raise ReadError("Acceptance move unconfirmed. Inspect the board before continuing") from error
         self.s.update(running=None, accepted=utc())
         self.j.save()
         self.show_gate(verified, "accepted")

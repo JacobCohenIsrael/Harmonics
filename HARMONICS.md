@@ -48,8 +48,10 @@ of that provider, or `Auto` for any profile. With the profiles above:
 | `large` | `large` | Refused before any work starts. |
 
 **Review always uses a different model from implementation**, in a fresh
-tool-free session. A second session of the same model is not enough. Dated
-and `-latest` names of one model count as the same model. For a job based on
+tool-free session. A second session of the same model is not enough. Names
+that differ only in a date, `-latest`, `-v1`, a cloud prefix such as
+`us.anthropic.`, or a spelling such as `5.6` and `5-6` count as the same model.
+For a job based on
 a design study, the reviewer must also differ from the model that wrote the
 design options. Explicit choices
 take precedence, then another provider, then the order of `profiles`.

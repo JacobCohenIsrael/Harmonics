@@ -13,6 +13,7 @@ import sys
 import board_monitor
 from board_connections import ReadError, require
 import development as dev
+import unity_evidence
 from development_shift import Development, deadline, grant_key
 import project
 import worker_roles
@@ -30,7 +31,7 @@ def plan(shift, script, pid, port, test_filter):
             all(t.startswith(test_filter + ".") for t in shift.p["tests"]), "Invalid Editor or test filter")
     shift.validate(shift.names[2])
     require(dev.hashes(shift.checkout.snapshot()) == s["updated"] and
-            dev.png(shift.folder/"before.png") == s["original"]["before"] and
+            unity_evidence.png(shift.folder/"before.png") == s["original"]["before"] and
             dev.digest((shift.folder/"change.diff").read_text(encoding="utf-8")) == s["patch"],
             "Files or capture changed")
     return dict(patch=s["patch"], source=s["updated"], script=dev.digest(script),
@@ -67,7 +68,7 @@ def run(shift, options, script, approval):
     tests = editor(shift, options, "test", "run", "--mode", "editor", "--filter", options["test_filter"],
                    "--format", "json")
     dev.atomic(folder/"tests.json", tests)
-    receipt["tests"] = dev.passed(folder/"tests.json", shift.p["tests"])
+    receipt["tests"] = unity_evidence.passed(folder/"tests.json", shift.p["tests"])
     shift.j.save()
     print(utc(), receipt["tests"]["count"], "tests passed. Rendering matching preview.")
     path = folder/"after.cs"
@@ -75,7 +76,7 @@ def run(shift, options, script, approval):
     require(path.read_bytes() == script, "Preview script changed")
     result = editor(shift, options, "script", "eval", "--file", str(path), "--result-only")
     dev.atomic(folder/"capture.txt", result)
-    receipt["evidence"] = dev.evidence(folder, shift.p)
+    receipt["evidence"] = unity_evidence.evidence(folder, shift.p)
     require(receipt["evidence"]["before"] == options["before"] and
             receipt["evidence"]["tests"] == receipt["tests"], "Evidence changed")
     shift.j.save()

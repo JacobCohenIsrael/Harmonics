@@ -40,9 +40,9 @@ def paths(job, head):
 def advance(job, head):
     checkpoint(job)
     pr, s, ui = job.pr, job.s, job.ui
-    require(not s.get("playtest_pid") and not (pr.root/"Temp"/"UnityLockfile").exists(),
-            "Close the playtest Editor and inspect the checkout before synchronization")
-    require(s.get("reviewed") and s["verified"] == s["reviewed"]["evidence"] == dev.evidence(job.folder,job.p)
+    require(not s.get("playtest_pid") and job.checks.idle(pr.root),
+            "Close the playtest session and inspect the checkout before synchronization")
+    require(s.get("reviewed") and s["verified"] == s["reviewed"]["evidence"] == job.checks.evidence(s)
             and dev.hashes(job.checkout.snapshot()) == s["reviewed"]["source"] == s["updated"]
             and s["reports"][-1]["result"] == "pass", "Changed review inputs before synchronization")
     ui.event("Checking release " + head[:12] + " · previous draft decision invalid", mode="working",
@@ -69,8 +69,7 @@ def advance(job, head):
     updated = dev.hashes(checkout.snapshot())
     require(all(updated[n] == s["updated"][n] for n in updated if n not in sync["changed_context"]),
             "Task changes did not survive release synchronization intact")
-    for name in ("tests.json","after.png","after0.png","after1.png","after.txt","after-compile.json",
-                 "after-compiler-state.json","review.json"):
+    for name in (*job.checks.outputs,"review.json"):
         path = job.folder/name
         if path.exists():
             require(path.is_file() and not path.is_symlink(), "Unexpected verification artifact")
@@ -83,28 +82,22 @@ def advance(job, head):
     sync["phase"] = "verify"
     job.j.save()
     ui.images.pop("/after",None)
-    ui.event(f"Fast-forwarded {old[:12]} → {head[:12]} · {len(changed)} files · rerunning Unity",
-             base=head, after=None, results=s["reports"])
+    ui.event(f"Fast-forwarded {old[:12]} → {head[:12]} · {len(changed)} files · repeating verification",
+             base=head, after=None, comparison="", results=s["reports"])
 
 
 def inputs(job):
-    state, folder = job.s, job.folder
+    state = job.s
     job.validate(job.publication_stage())
     current = dev.hashes(job.checkout.snapshot())
-    evidence = dev.evidence(folder, job.p)
-    baseline = dev.passed(folder/"baseline.json",job.p["tests"])
+    evidence = job.checks.evidence(state)
+    baseline = job.checks.baseline()
     require(current == state["updated"] and evidence == state["verified"]
-            and evidence["before"] == state["original"]["before"]
-            and baseline == state["original"]["baseline_tests"]
-            and dev.digest((folder/"change.diff").read_text(encoding="utf-8")) == state["patch"],
+            and all(state["original"][k] == v for k, v in baseline.items())
+            and dev.digest((job.folder/"change.diff").read_text(encoding="utf-8")) == state["patch"],
             "Inputs changed after release verification")
-    if "design" in job.p:
-        import design_handoff
-        design_handoff.verify(job.p)
-        require(dev.digest((folder/"serialized.diff").read_text(encoding="utf-8")) == state["serialized"],
-                "Serialized changes no longer match")
-    return dict(source=current, before=evidence["before"], baseline_tests=baseline,
-                patch=state["patch"], evidence=evidence, base=job.pr.base)
+    job.checks.unchanged(state)
+    return dict(baseline, source=current, patch=state["patch"], evidence=evidence, base=job.pr.base)
 
 
 def finish(job):
@@ -118,18 +111,17 @@ def finish(job):
         return
     if sync["phase"] == "verify":
         job.validate(job.publication_stage())
-        job.verify_unity(False)
+        job.checks.verify(job, False)
         job.host.close()
-        s["verified"] = dev.evidence(job.folder,job.p)
+        s["verified"] = job.checks.evidence(s)
         sync["phase"] = "review"
         job.j.save()
     verified = inputs(job)
     prior = sync["prior"]
-    # Test receipts can carry different durations. Compare actual review inputs and both images.
+    # Compare what the reviewer saw, not how often verification ran.
     same = (sync["docs_only"] and prior["source"] == verified["source"]
             and prior["patch"] == verified["patch"]
-            and prior["evidence"]["after"] == verified["evidence"]["after"]
-            and prior["evidence"]["tests"]["count"] == verified["evidence"]["tests"]["count"])
+            and job.checks.same_result(prior["evidence"], verified["evidence"]))
     if same:
         ui.event("Documentation only · reviewer inputs unchanged · retaining original verdict")
         s["reviewed"] = verified
@@ -154,5 +146,5 @@ def finish(job):
     s["reports"].append(report)
     sync.update(phase="complete", finished=utc())
     job.j.save()
-    dev.comparison(job.folder,job.p,s["patch"])
+    job.checks.comparison(s)
     ui.event("Synchronized release verified · review passed",job.publication_step(),results=s["reports"])

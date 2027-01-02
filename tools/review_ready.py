@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 
+import acceptance_checks
 import board_monitor
 import development as dev
 import playtest_handoff as delivery
@@ -28,7 +29,7 @@ def read_pr(job, verdict, release):
             and verdict["patch"] == job.s["reviewed"]["patch"] == job.s["patch"]
             and verdict["evidence"] == job.s["reviewed"]["evidence"]
             and verdict["destination"] == "Ready to Merge"
-            and all(verdict[k] in ("passed","waived") for k in ("editor","device")),
+            and acceptance_checks.of(job.p).complete(verdict),
             "Missing approval for this PR and revision")
     job.allowed()
     if getattr(job, "pr", None):
@@ -124,7 +125,8 @@ class AcceptedHandoff(Development):
             decision = log["decision"]
             require(log["accepted"] == self.s["accepted"] and decision["action"] == "approve"
                     and not log.get("rework") and decision["digest"] == v["feedback"]
-                    and all(decision[k] == v[k] for k in ("head","editor","device")),
+                    and decision["head"] == v["head"]
+                    and acceptance_checks.of(self.p).unpack(decision) == acceptance_checks.of(self.p).unpack(v),
                     "Accepted feedback receipt changed")
             matches = any(dev.digest([dev.digest(["playtest-monitor-v1", self.info,self.p,v["entry"],
                                                   self.s["draft"],log["anchor"],note,self.s["reviewed"],waiver]),

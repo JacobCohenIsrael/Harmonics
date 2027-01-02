@@ -9,6 +9,7 @@ import webbrowser
 
 from board_connections import ReadError, codex_apps, require
 import development as dev
+import unity_evidence
 import project
 from stage_flow import utc
 from station_web import Panel, Dashboard
@@ -133,7 +134,7 @@ class Study:
         print("Rendered", len(images), "measured samples")
 
     def images(self):
-        images={slot+str(n): dev.png(self.folder/(slot+str(n)+".png"))
+        images={slot+str(n): unity_evidence.png(self.folder/(slot+str(n)+".png"))
                 for slot in ("original", *SLOTS) for n in (0,1)}
         require(len({tuple(i["size"]) for i in images.values()})==1 and
                 len({i["sha256"] for i in images.values()})==8, "Missing or duplicate previews")

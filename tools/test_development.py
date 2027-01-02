@@ -13,6 +13,7 @@ import zlib
 from board_connections import ReadError
 import development as dev
 import development_shift as host
+import unity_evidence
 from stage_flow import Journal
 
 
@@ -100,25 +101,25 @@ class DevelopmentTests(TestCase):
         (self.tmp/"after.png").write_bytes(image([0,0,0]))
         (self.tmp/"tests.xml").write_text(XML)
         with self.assertRaises(ReadError):
-            dev.evidence(self.tmp,p)
+            unity_evidence.evidence(self.tmp,p)
         (self.tmp/"after.png").write_bytes(image([255,0,0]))
-        self.assertEqual(dev.evidence(self.tmp,p)["tests"]["count"], 1)
+        self.assertEqual(unity_evidence.evidence(self.tmp,p)["tests"]["count"], 1)
         with self.assertRaises(ReadError):
-            dev.evidence(self.tmp,{"tests":["Missing"]})
+            unity_evidence.evidence(self.tmp,{"tests":["Missing"]})
         (self.tmp/"tests.xml").write_text(XML.replace("Passed","Failed"))
         with self.assertRaises(ReadError):
-            dev.evidence(self.tmp,p)
+            unity_evidence.evidence(self.tmp,p)
 
     def test_pipeline_evidence_rejects_wrong_test_and_failed_case(self):
         path = self.tmp/"tests.json"
         case = dict(fullName="A",status="Passed")
         path.write_text(json.dumps(case))
-        self.assertEqual(dev.passed(path, ["A"])["count"], 1)
+        self.assertEqual(unity_evidence.passed(path, ["A"])["count"], 1)
         with self.assertRaises(ReadError):
-            dev.passed(path, ["B"])
+            unity_evidence.passed(path, ["B"])
         path.write_text(json.dumps(case)+"\n"+json.dumps(dict(fullName="B",status="Failed")))
         with self.assertRaises(ReadError):
-            dev.passed(path, ["A"])
+            unity_evidence.passed(path, ["A"])
 
     def test_expiry_and_local_revocation(self):
         job = object.__new__(host.Development)

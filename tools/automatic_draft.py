@@ -7,6 +7,7 @@ from development_shift import deadline
 from stage_flow import Journal, utc
 from trello_drill import private_file
 import project
+import project_checks
 import worker_roles
 
 
@@ -39,15 +40,10 @@ def preview(name, info):
             "Expected an unused, verified review checkpoint")
     bound = scope(name,info,p,s)
     require(dev.hashes(dev.Checkout(dict(p,base=bound["base"])).snapshot())==bound["source"]
-            and dev.evidence(folder,p)==bound["evidence"]
+            and project_checks.adapter(folder,p).evidence(s)==bound["evidence"]
             and dev.digest((folder/"change.diff").read_text(encoding="utf-8"))==bound["patch"],
             "Review inputs changed")
-    if "design" in p:
-        import design_handoff as design
-        design.verify(p)
-        require(dev.digest((folder/"serialized.diff").read_text(encoding="utf-8"))==bound["serialized"]
-                and dev.digest(design.exact(s["proposal"],p["design"]))==bound["patch"],
-                "Design settings changed")
+    project_checks.adapter(folder,p).unchanged(s)
     return dev.digest([bound,s]),bound,s
 
 

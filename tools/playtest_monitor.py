@@ -7,6 +7,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import acceptance_checks
 import board_monitor
 import development as dev
 import playtest_feedback as feedback
@@ -72,7 +73,7 @@ def qa_prose(before, after):
             "QA document changed outside existing test instructions")
 
 
-def check_release(pr, current, *, previous=None, initial=False, protected=(), qa_cases=None):
+def check_release(pr, current, *, previous=None, initial=False, protected=(), qa_cases=None, docs="Docs"):
     """Compare exact trees. Do not update a tracking ref, branch, index or checkout."""
     previous = previous or pr.base
     ensure_commit(pr, current)
@@ -90,7 +91,7 @@ def check_release(pr, current, *, previous=None, initial=False, protected=(), qa
         regular = (old, new, kind) in {
             (b":100644",b"100644",b"M"), (b":000000",b"100644",b"A"),
             (b":100644",b"000000",b"D")}
-        doc = path.startswith("Docs/") and path.endswith(".md")
+        doc = path.startswith(docs+"/") and path.endswith(".md")
         if path == qa_cases:
             require(regular and kind == b"M" and path.casefold() not in protected,
                     "Expected an unprotected, existing QA document")
@@ -111,8 +112,17 @@ def original_release(path, base, supplied):
     return prior.get("anchor",supplied or base)
 
 
+def docs_folder(pr, info):
+    """The configured folder, or the project's own top-level docs folder with its exact name."""
+    if "docs_folder" in info:
+        return info["docs_folder"]
+    found = [name for name in pr.git("ls-tree","-d","--name-only",pr.base).splitlines() if name.casefold() == "docs"]
+    require(len(found) < 2, "Set docs_folder. This project has more than one")
+    return found[0] if found else "Docs"
+
+
 class Monitor(Acceptance):
-    """Separate capability for feedback only. No worker renewal, editor, PR or branch writes."""
+    """Separate capability for feedback only. No worker renewal, launch, PR or branch writes."""
 
     def __init__(self, name, stop, waiver, original=None, qa_cases=None):
         self.info = info = private_file("stations",name)
@@ -131,6 +141,7 @@ class Monitor(Acceptance):
                 delivery.USER.fullmatch(note["tester"]) and (not waiver or note["tester"] == note["author"]),
                 "Unexpected tester or unavailable waiver authority")
         self.waiver = waiver
+        acceptance_checks.of(self.p)
         worker_roles.feedback_reader(self.p)
         self.receipt = s["draft"]
         path = self.folder/"playtest-monitor.json"
@@ -141,25 +152,28 @@ class Monitor(Acceptance):
         self.log = Journal(path, self.key)
         self.record = self.log.state
         self.record["anchor"] = anchor
-        require(qa_cases is None or re.fullmatch(r"Docs/(?:[\w-]+/)*[\w-]+\.json",qa_cases),
-                "Expected a relative QA case document under Docs")
+        # Releases that change only Markdown in this folder keep the tested revision valid.
+        self.docs = docs_folder(self.pr,info)
+        require(isinstance(self.docs,str) and re.fullmatch(r"[\w-]+(?:/[\w-]+)*",self.docs), "Invalid documentation folder")
+        require(qa_cases is None or re.fullmatch(re.escape(self.docs)+r"/(?:[\w-]+/)*[\w-]+\.json",qa_cases),
+                "Expected a relative QA case document in the documentation folder")
         self.qa_cases = qa_cases
         self.watch_key = dev.digest(["playtest-review-v4",self.key,qa_cases])
         self.armed = False
         self.actor_checked = False
         self.protected = set(self.p["files"] + self.p["context"])
         self.protected.update(self.p.get("design",{}).get("approved",{}).get("files",{}))
-        check_release(self.pr,anchor,initial=True)
+        check_release(self.pr,anchor,initial=True,docs=self.docs)
         self.release = self.record.get("release",anchor)
         if self.release != anchor:
-            check_release(self.pr,self.release,previous=anchor,protected=self.protected,qa_cases=self.qa_cases)
+            check_release(self.pr,self.release,previous=anchor,protected=self.protected,qa_cases=self.qa_cases,docs=self.docs)
         self.refresh_release()
 
     def refresh_release(self):
         current = self.release_head()
         if current == self.release:
             return
-        count = check_release(self.pr,current,previous=self.release,protected=self.protected,qa_cases=self.qa_cases)
+        count = check_release(self.pr,current,previous=self.release,protected=self.protected,qa_cases=self.qa_cases,docs=self.docs)
         require(self.pr.git("merge-base",current,self.receipt["head"]) == self.pr.base,
                 "Release and tested branch no longer share the reviewed base")
         if self.release_head() != current:
@@ -210,8 +224,8 @@ class Monitor(Acceptance):
         decision = self.record["decision"]
         require(self.armed and decision["action"] == "approve" and decision["intent"] == "approve"
                 and decision["digest"] == dev.digest([self.key,self.approved_items])
-                and (args.editor,args.device) == (decision["editor"],decision["device"])
-                and all(v == "passed" or (self.waiver and v == "waived") for v in (args.editor,args.device))
+                and args.checks == self.accepts.complete(decision)
+                and all(v == "passed" or (self.waiver and v == "waived") for v in args.checks.values())
                 and not self.record.get("rework"), "Missing playtest authorization")
         self.pinned(self.approved_items)
         return self.verdict(args)
@@ -219,7 +233,7 @@ class Monitor(Acceptance):
     def verdict(self, args):
         return dict(pr_action="ready-for-review",pr=self.receipt["url"],head=self.receipt["head"],base=self.pr.target,
                     patch=self.s["patch"],entry=self.entry,destination=args.destination,
-                    list_id=args.list_id,human=args.human,editor=args.editor,device=args.device,
+                    list_id=args.list_id,human=args.human,**self.accepts.pack(args.checks),
                     evidence=self.s["reviewed"]["evidence"],feedback=self.record["decision"]["digest"],
                     release=self.release)
 
@@ -228,7 +242,7 @@ class Monitor(Acceptance):
         args = SimpleNamespace(repo=self.info["repo"], number=self.receipt["number"],
                                base=self.info["base_branch"], destination=self.info["destination"],
                                list_id=self.info["list_id"], human=self.info["human"],
-                               editor=verdict["editor"], device=verdict["device"])
+                               checks=self.accepts.unpack(verdict))
         preview = self.verdict(args)
         args.approve = grant_key(self.name, self.p, self.s,"accept",preview)
         self.accept(args)
@@ -259,7 +273,11 @@ class Monitor(Acceptance):
             require(not previous, "Tester feedback was removed")
             return
         key = dev.digest([self.key,items])
-        if key == previous.get("digest"):
+        # An approval saved before an update is read again with the current rules. Once its board move was
+        # requested, nothing is asked or sent again. Acceptance itself stops or settles that move.
+        recheck = (key == previous.get("digest") and previous["action"] == "approve" and not self.s.get("running")
+                   and not feedback.supported(previous,[i["text"] for i in items],self.accepts))
+        if key == previous.get("digest") and not recheck:
             if previous["action"] == "approve":
                 self.complete_verdict(items,previous)
             elif not previous.get("reply"):
@@ -270,15 +288,12 @@ class Monitor(Acceptance):
             require([dev.digest(i) for i in items[:len(previous["hashes"])]] == previous["hashes"],
                     "Previously read feedback was edited or deleted")
         require(self.gate_entry() == self.entry, "Playtesting was restarted")
-        verdict, model = feedback.interpret(items,previous.get("text"),worker_roles.feedback_reader(self.p),self.waiver)
-        action, text = feedback.route(verdict, self.record.get("rework"))
-        if not self.waiver:
-            text = text.replace(", or do you explicitly waive Android testing for this revision","")
+        verdict, model = feedback.interpret(items,previous.get("text"),worker_roles.feedback_reader(self.p),self.waiver,self.accepts)
+        action, text = feedback.route(verdict, self.accepts, self.waiver, self.record.get("rework"))
         if self.waiver and action == "clarify" and verdict["intent"] == "approve" and text in previous.get("text",""):
-            missing = [label for field,label in (("editor","Unity Editor"),("device","Android"))
-                       if verdict[field] == "pending"]
+            missing = [k for k,v in self.accepts.unpack(verdict).items() if v == "pending"]
             text = ("Your approval is recorded. I still need a result or an explicit waiver for " +
-                    " and ".join(missing) + ". Please name each platform you tested or want to waive.")
+                    self.accepts.names(missing) + ". Please name each check you tested or want to waive.")
         if self.read()[1] != items:
             print(utc(),"Additional feedback arrived. Reassessing on next poll.",flush=True)
             return

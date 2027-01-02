@@ -15,18 +15,16 @@
 <section class="panel decision" aria-live="polite">
 <div class="brow" id="kind">STATION</div><h2 id="action"></h2><p id="detail"></p>
 <div id="design" hidden><h3 id="style"></h3><div class="references"><img id="reference0" alt="Selected first preview"><img id="reference1" alt="Selected second preview"></div><small>Chosen in visual review · reference only</small></div>
-<div id="evidence" hidden><div id="pictures"><figure><figcaption>Before</figcaption><img id="before" alt="Before capture"></figure><figure><figcaption>After</figcaption><img id="after" alt="After capture"></figure></div><small id="caption"></small></div>
+<div id="evidence" hidden><pre id="comparison" hidden></pre><div id="pictures" hidden><figure><figcaption>Before</figcaption><img id="before" alt="Before capture"></figure><figure><figcaption>After</figcaption><img id="after" alt="After capture"></figure></div><small id="caption"></small></div>
 <div id="diff" hidden><h3>Proposed changes</h3><pre id="changes"></pre></div>
 <div id="publication" hidden><h3>Draft preview</h3><pre id="body"></pre></div>
 <div id="verdict" hidden>
-<label>PC Editor<select id="editor"><option value="">Select a result</option><option value="passed">Passed on this revision</option><option value="waived">Explicitly waive</option></select></label>
-<label>Android<select id="device"><option value="">Select a result</option><option value="passed">Passed on this revision</option><option value="waived">Explicitly waive</option></select></label>
 </div>
-<div id="openplay" hidden><button id="openeditor">Open Unity for playtesting</button>
-<small>Launches a visible Editor on this worktree. You control when it closes. No verdict or publication.</small></div>
+<div id="openplay" hidden><button id="openproject"></button>
+<small>Opens the project on this worktree. You control when it closes. No verdict or publication.</small></div>
 <div id="confirm" hidden><button class="primary" id="yes"></button><small id="key"></small></div>
 </section>
-<section class="panel"><details id="saved" hidden><summary>Unity serialization diff</summary><pre id="actual"></pre></details><h2>Task scope</h2><p id="description"></p><details id="scope"><summary>Worker inputs and permissions</summary><pre id="inputs"></pre></details><details hidden id="pdetail"><summary>Reviewed patch</summary><pre id="oldpatch"></pre></details></section>
+<section class="panel"><details id="saved" hidden><summary>Serialized changes</summary><pre id="actual"></pre></details><h2>Task scope</h2><p id="description"></p><details id="scope"><summary>Worker inputs and permissions</summary><pre id="inputs"></pre></details><details hidden id="pdetail"><summary>Reviewed patch</summary><pre id="oldpatch"></pre></details></section>
 </div>
 <aside><section class="panel"><h2>Workers</h2><div id="workers"></div><small id="independence"></small></section>
 <section class="panel"><div class="bar"><h2>Activity</h2><small>UTC</small></div><ol id="feed"></ol></section></aside>

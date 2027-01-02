@@ -5,6 +5,7 @@ import re
 import time
 
 import development as dev
+import unity_evidence
 from board_connections import require
 from design_station import Study, SLOTS
 from unity_station import editor
@@ -64,7 +65,7 @@ def validate_pair(folder, policy, label, raw):
     for n,row in enumerate(rows):
         require(row["key"] == n and row["lines"] == 1 and row["clipped"] is False and row["hidden"] is True and
                 row["pointSize"] == style["size"] and all(row[k] == style[k] for k in ("ink","panel","sprite","bold"))
-                and dev.png(folder/(label+str(n)+".png"))["sha256"] == choice["images"][key+str(n)],
+                and unity_evidence.png(folder/(label+str(n)+".png"))["sha256"] == choice["images"][key+str(n)],
                 "HUD capture differs from approved reference")
 
 

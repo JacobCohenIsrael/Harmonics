@@ -7,6 +7,7 @@ import re
 import sys
 import time
 
+import acceptance_checks
 import board_monitor
 import development as dev
 import project
@@ -67,6 +68,7 @@ class Development(TrelloDrill):
                 "Unexpected development workflow")
         require(0 < datetime.fromisoformat(p["expires"]).timestamp() -
                 datetime.fromisoformat(p["issued"]).timestamp() <= 3600, "Invalid shift duration")
+        acceptance_checks.of(p)
         self.checkout = dev.Checkout(p)
         self.folder = folder
         self.checks = project_checks.adapter(folder, p)
@@ -143,15 +145,7 @@ class Development(TrelloDrill):
         inputs["patch"] = self.s["patch"]
         if op == "apply":
             require(inputs["source"] == self.s["original"]["source"], "Baseline changed")
-            if "design" in self.p:
-                import design_handoff as design
-                design.verify(self.p)
-                require(dev.digest(design.exact(self.s["proposal"], self.p["design"])) == inputs["patch"],
-                        "Design proposal changed")
-                return inputs
-            updated, diff = dev.propose(data, self.p["files"], self.s["proposal"])
-            require(dev.digest(diff) == inputs["patch"] and dev.hashes(updated) == self.s["updated"],
-                    "Proposal changed")
+            self.checks.proposed(self.s, data)
         else:
             require(inputs["source"] == self.s["updated"] and self.s.get("applied"), "Unexpected tested revision")
             inputs["evidence"] = self.checks.evidence(self.s)
@@ -165,18 +159,12 @@ class Development(TrelloDrill):
         return self.review_revision(self.names[3])
 
     def review_revision(self, stage):
-        policy = self.checkout.p
         source = self.checkout.snapshot()
         require(dev.hashes(source) == self.s["updated"], "Revision changed before review")
         diff = (self.folder / "change.diff").read_text(encoding="utf-8")
         require(dev.digest(diff) == self.s["patch"], "Patch changed")
         count = self.approved["evidence"]["tests"]["count"]
-        if "design" in policy:
-            import design_handoff as design
-            task = design.review(self, source, diff, count)
-        else:
-            task = dev.request(policy, source, dict(diff=diff, tests=count))
-        meta, answer = self.dispatch("review", task)
+        meta, answer = self.dispatch("review", self.checks.review_task(self, source, diff, count))
         self.validate(stage)
         require(self.s["updated"] == dev.hashes(self.checkout.snapshot()) and
                 self.approved["evidence"] == self.checks.evidence(self.s), "Revision changed during review")
@@ -188,9 +176,8 @@ class Development(TrelloDrill):
 
     def dispatch(self, role, task):
         worker = next(w for w in self.workers if w["role"] == role)
-        if role == "review" and "design" in self.p:
-            import design_handoff as design
-            design.independent(self.p, worker)
+        if role == "review":
+            self.checks.independent(worker)
         meta, result = self.call(worker, task)
         require(all(meta.get(k) == worker[k] for k in ("actor", "model", "effort")) and meta.get("session"),
                 "Session does not match the approved worker")

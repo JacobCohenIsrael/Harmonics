@@ -119,7 +119,7 @@ class Assignments(TestCase):
 
     def test_floating_aliases_are_refused_before_a_session(self):
         names = [*roles.FLOATING, "sonnet[1m]", "opusplan[1m]", "Opus", "claude-opus", "sonnet-latest",
-                 "gpt-latest", "chatgpt-latest", "us.anthropic.claude-opus"]
+                 "gpt-latest", "latest", "LATEST", "chatgpt-latest", "us.anthropic.claude-opus"]
         for alias in names:
             for other in ("claude-sonnet-5-6", "claude-opus-5-6"):
                 policy = self.named("one", "two", ("one", "claude", other), ("two", "claude", alias))
@@ -169,7 +169,13 @@ class Assignments(TestCase):
         report = {}
         draft.job = SimpleNamespace(p=dict(capture="C"), s=dict(patch="c"*64, reports=[{}, report],
                                     reviewed=dict(evidence=dict(tests=dict(count=1)))))
+        draft.job.checks = checks.adapter(None, draft.job.p)
         before = draft.body("a"*40)
+        self.assertEqual(before.split("## Before and after")[1].split("\n- Independent")[0],
+                         "\n\nC\n\n| Before | After |\n| --- | --- |\n"
+                         "| ![Before](https://github.com/org/app/blob/"+"a"*40+"/docs/before.png?raw=true) | "
+                         "![After](https://github.com/org/app/blob/"+"a"*40+"/docs/after.png?raw=true) |\n\n"
+                         "## Verification\n\n- 1 focused Unity Editor tests passed.")
         self.assertIn("- Independent source review passed.\n", before)
         report["independence"] = "cross-model"
         self.assertEqual(draft.body("a"*40), before.replace("review passed.", "review passed (cross-model)."))
@@ -179,10 +185,11 @@ class Assignments(TestCase):
         review = dict(actor="Codex CLI", model="model-b", session="two", result="pass")
         draft = Draft.__new__(Draft)
         draft.git, draft.remote = mock.Mock(return_value=""), mock.Mock(side_effect=AssertionError("reached GitHub"))
-        draft.dir, draft.job = "docs", mock.Mock(p=dict(design=dict(study="s")), folder=Path("."))
+        draft.dir, draft.job = "docs", mock.Mock(p=dict(files=["Assets/V.prefab"], design=dict(study="s")))
+        draft.job.checks = checks.adapter(Path("."), draft.job.p)
         state = dict(reviewed=dict(source={}, evidence={}, patch="c"), patch="c", implementation=author)
         draft.job.checkout.snapshot.return_value = {}
-        with mock.patch("pilot_pr.dev.evidence", return_value={}), mock.patch("design_handoff.Study") as study:
+        with mock.patch.object(draft.job.checks, "evidence", return_value={}), mock.patch("design_handoff.Study") as study:
             for report, designer, message in [
                 (dict(review, model="model-a"), "model-c", "two different models"),
                 (dict(review, session="one"), "model-c", "separate session"),
@@ -199,7 +206,8 @@ class Assignments(TestCase):
 
     def test_design_author_is_refused_before_the_review_session(self):
         h = object.__new__(Development)
-        h.p, h.workers = dict(job(), design=dict(study="s")), roles.resolve(job())
+        h.p, h.workers = dict(job(), files=["Assets/V.prefab"], design=dict(study="s")), roles.resolve(job())
+        h.checks = checks.adapter(Path("."), h.p)
         h.s, h.call = dict(implementation=dict(h.workers[0], session="one")), mock.Mock()
         with mock.patch("design_handoff.Study") as study, self.assertRaisesRegex(ReadError, "wrote the design"):
             study.return_value.author.return_value = dict(actor="Codex CLI", model="model-b")
@@ -224,7 +232,7 @@ class Assignments(TestCase):
     def test_review_requires_another_model_and_session(self):
         p = job()
         h = object.__new__(Development)
-        h.p, h.workers = p, roles.resolve(p)
+        h.checks, h.workers = checks.adapter(None, p), roles.resolve(p)
         author = dict(h.workers[0], session="first")
         h.s = dict(implementation=author)
         review = dict(h.workers[1], session="first")
@@ -313,6 +321,41 @@ class Verification(TestCase):
         report.write_text(json.dumps(dict(json.loads(report.read_bytes()), after=[3])))
         with self.assertRaises(ReadError):
             self.adapter.evidence(self.job.s)
+
+    def test_resumed_dashboard_shows_failures_as_failures(self):
+        ui = mock.Mock()
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [1]]), self.assertRaises(ReadError):
+            self.adapter.applied(self.job, self.old, self.new)
+        self.adapter.show(ui)
+        self.assertEqual(ui.update.call_args.kwargs["after"], dict(count=1, passed=0))
+        self.assertIn("FAILED, expected 2", ui.update.call_args.kwargs["comparison"])
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [2]]):
+            self.adapter.applied(self.job, self.old, self.new)
+        self.adapter.show(ui)
+        self.assertEqual(ui.update.call_args.kwargs["after"], dict(count=1, passed=1))
+        self.assertNotIn("FAILED", ui.update.call_args.kwargs["comparison"])
+
+    def test_published_table_comes_from_the_validated_report(self):
+        with mock.patch.object(checks, "run_cases", side_effect=[[0], [2]]):
+            self.adapter.applied(self.job, self.old, self.new)
+        report = self.adapter.validated(self.job.s)
+        (self.folder/"cases.json").write_text(json.dumps(dict(report, after=[99])))
+        with self.assertRaises(ReadError):
+            self.adapter.artifacts(self.job.s)
+        with mock.patch.object(self.adapter, "validated", return_value=report):
+            self.assertNotIn(b"99", self.adapter.artifacts(self.job.s)["comparison.md"])
+
+    def test_manual_shift_needs_acceptance_checks_before_any_work(self):
+        from development_shift import Development
+        policy = dict(job(), **self.policy, lists={}, card="c"*24)
+        policy["lists"] = {s: str(i)*24 for i, s in enumerate(
+            [policy["route"]["queue"], policy["route"]["trigger"], *(s["stage"] for s in policy["route"]["steps"]),
+             policy["route"]["gate"]])}
+        policy.update(issued="2026-01-01T10:00:00Z", expires="2026-01-01T10:30:00Z")
+        with mock.patch("development_shift.dev.Checkout") as checkout:
+            with self.assertRaisesRegex(ReadError, "List the acceptance checks"):
+                object.__new__(Development).configure(policy, self.folder)
+            checkout.assert_not_called()
 
     def docker(self, output=b"[2]", status=0, context=b"unix:///var/run/docker.sock", left=b""):
         """Stand in for the Docker commands around the check. The check's own process is real."""

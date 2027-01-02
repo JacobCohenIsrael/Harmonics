@@ -2,7 +2,8 @@
 
 Harmonics coordinates work between people and AI agents. It follows a task
 from a board, tracks who owns each step, and records the evidence a person
-needs to review the result. Once a shift starts, you can close the chat.
+needs to review the result. It is not tied to one AI provider, programming
+language or type of project. Once a shift starts, you can close the chat.
 The coordinator and worker station keep running.
 
 Harmonics is an experimental fork of [OpenAI Symphony](https://github.com/openai/symphony).
@@ -30,24 +31,26 @@ job that would let a model review its own work.
 Each project supplies its own checks. A [live Python example](HARMONICS.md#run-a-live-python-example)
 asks one agent to fix a pagination bug and another to review the patch.
 You choose which. It compares function outputs before and after in isolated containers.
-The Unity integration uses Editor tests and matching screenshots.
+Other project types plug in through the same [adapter](HARMONICS.md#project-types).
+An optional [Unity integration](HARMONICS.md#unity-integration-optional) is included.
 
 ## Follow a software change
 
-Suppose a tester reports that a label clips on a phone. In the development
-pilot, the team can follow the fix from Trello to GitHub.
+Suppose a tester reports that the last page of a list is missing. The team
+can follow the fix from Trello to GitHub.
 
 1. **Start the work.** An operator authorizes a card, a worktree, and the
    files the worker may edit. Moving the card to Ready triggers pickup.
 2. **Check the change.** The implementation agent proposes a patch. With
-   permission, the station applies it, runs the project checks, and captures
-   the same view before and after. A separate reviewer checks that revision.
+   permission, the station applies it, runs the project checks, and records
+   the results before and after. A separate reviewer checks that revision.
 3. **Collect feedback.** After review and authorized publication, a tester
-   opens the draft PR and comparison from the card. A comment like “The label
-   still clips on the right” can prompt clarification or pause acceptance
+   opens the draft PR and comparison from the card. A comment like “Page 3
+   is still empty in the browser” can prompt clarification or pause acceptance
    until a new revision is authorized.
-4. **Request GitHub review.** Once required tests pass or receive explicit
-   waivers, the draft becomes ready for review and the card moves to Ready
+4. **Request GitHub review.** The job lists its acceptance checks, such as a
+   browser and a command line. Once each one passes or receives an explicit
+   waiver, the draft becomes ready for review and the card moves to Ready
    to Merge. Accepting the change in Trello grants no merge permission.
 5. **Confirm delivery.** The merge monitor moves the card to Done only after
    verifying the merge on the configured target branch.
@@ -97,8 +100,8 @@ because the drills use separate containers. Stop it with `docker compose down`.
 | [Merge monitor](HARMONICS.md#monitor-an-accepted-pull-request-through-done) | Host | Verifies GitHub state before completing the card. |
 
 Start with a [read-only project](HARMONICS.md#private-projects). Trello is the
-first board supported by the project launcher. See the [pilot setup](HARMONICS.md#trusted-local-setup)
-for the tools, license, and trusted scripts required by the Unity integration.
+first board supported by the project launcher. See the [station setup](HARMONICS.md#trusted-local-setup)
+for the private settings of a job.
 The [GitHub App approval path](HARMONICS.md#native-github-reviews-for-a-shared-trello-account)
 has offline coverage and still needs a live installation test.
 

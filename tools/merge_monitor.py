@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 
+import acceptance_checks
 import board_monitor
 from board_connections import ReadError, TemporaryReadError, require
 import development as dev
@@ -88,7 +89,7 @@ class MergeMonitor(AcceptedHandoff):
         require(ready.get("confirmed") and ready["head"] == v["head"] and ready["url"] == v["pr"]
                 and self.s["patch"] == v["patch"] == self.s["reviewed"]["patch"]
                 and self.s["reports"][-1]["result"] == "pass"
-                and all(v[k] in ("passed","waived") for k in ("editor","device")),
+                and acceptance_checks.of(self.p).complete(v),
                 "Review or acceptance receipt missing")
         number = report["number"]
         require(type(number) is int and number > 0 and

@@ -4,6 +4,7 @@ from unittest import TestCase, mock
 
 from board_connections import ReadError, TemporaryReadError
 import playtest_handoff as pt
+import project_checks
 from station_web import Panel
 
 
@@ -16,6 +17,7 @@ class PlaytestDeliveryTests(TestCase):
         self.job=mock.Mock(info=dict(summary="Preview",tester_ari=self.tester),
                            p=dict(capture="Matched pair"),route=dict(gate="Test"),
                            s=dict(draft=self.report,verified=dict(tests=dict(count=5))))
+        self.job.checks=project_checks.adapter(None,self.job.p)
         self.job.pr.repo="org/game"
         self.job.pr.dir="history/test"
         self.job.flow.complete=True
@@ -72,5 +74,5 @@ class PlaytestDeliveryTests(TestCase):
         panel.update(mode="waiting",gate=dict(kind="feedback",nonce="n",binding="b"),can_playtest=True)
         with self.assertRaises(ReadError):
             panel.decide(dict(nonce="n",binding="b"))
-        panel.decide(dict(nonce="n",binding="b",open_editor=True))
-        self.assertTrue(panel.answer["open_editor"])
+        panel.decide(dict(nonce="n",binding="b",open_playtest=True))
+        self.assertTrue(panel.answer["open_playtest"])

@@ -112,7 +112,7 @@ class Readback(TestCase):
             found = playtest_handoff.eligible(job, dict(date="2027-01-01T10:00:00Z"), dict(comments=rows))
         self.assertEqual([c["id"] for c in found], ["first", "second", "third"])
 
-    def acceptance(self, lose, arrives=True):
+    def acceptance(self, lose, arrives=True, failure=None, member=None, author=None):
         """The real acceptance move on the synthetic provider."""
         service = Service(stage="Test")
         job = object.__new__(development_accept.Acceptance)
@@ -127,8 +127,16 @@ class Readback(TestCase):
         job.inspect = mock.Mock(return_value=dict(pr="pr", destination="Ready to Merge"))
         sample = dict(sample="s", ticket="PLAN-7", receipts=[1, 2, 3])
         job.show_gate = mock.Mock(return_value=(sample, sample))
+        if author:
+            job.s["delivery"] = dict(author=author)
         if lose:
             service.lose.add("transition")
+        if failure:
+            real = service.write
+            def fails(kind, value):
+                real(kind, value)
+                raise failure
+            service.write = fails
         if not arrives:
             def lost(kind, value):
                 service.sent.append((kind, value))
@@ -137,7 +145,9 @@ class Readback(TestCase):
         args = SimpleNamespace(destination="Ready to Merge", stage_id=status("Ready to Merge"), repo="org/game", number=1,
                                human="Person", checks=dict(browser="passed"))
         args.approve = development_accept.grant_key(job.name, job.p, job.s, "accept", job.inspect.return_value)
-        with mock.patch.object(development_accept, "check_decision"), mock.patch("review_ready.ensure_ready"):
+        with mock.patch.object(development_accept, "check_decision"), mock.patch("review_ready.ensure_ready") as github:
+            if member:
+                github.side_effect = lambda *a, **k: setattr(job.board, "member", lambda: member)
             try:
                 job.accept(args)
             except ReadError as error:
@@ -150,6 +160,23 @@ class Readback(TestCase):
         self.assertTrue(job.s["accepted"])
         self.assertIsNone(job.s["running"])
         self.assertEqual(service.sent, [("transition", "go-ready-to-merge")])
+
+    def test_any_failure_after_the_acceptance_request_is_read_back(self):
+        for failure in (ReadError("Board read failed"), ConnectionResetError(), KeyError("content")):
+            with self.subTest(failure=failure):
+                job, service, error = self.acceptance(lose=False, failure=failure)
+                self.assertIsNone(error)
+                self.assertTrue(job.s["accepted"])
+                self.assertEqual(len(service.sent), 1)
+
+    def test_acceptance_move_needs_the_same_member_after_the_github_calls(self):
+        for change in (dict(member="person:18"), dict(author="person:18")):
+            with self.subTest(change=change):
+                job, service, error = self.acceptance(lose=False, **change)
+                self.assertRegex(str(error), "account changed")
+                self.assertEqual(service.sent, [])
+                self.assertNotIn("accepted", job.s)
+        self.assertIsNone(self.acceptance(lose=False, author=MEMBER)[2])
 
     def test_unconfirmed_acceptance_move_stays_open_for_inspection(self):
         job, service, error = self.acceptance(lose=False, arrives=False)

@@ -91,6 +91,7 @@ class ConnectionTest(TestCase):
     @mock.patch("board_connections.subprocess.Popen")
     def test_mcp_retries_only_transient_failures_and_redacts_messages(self, popen, _which):
         for message, expected in [("429 rate limit PRIVATE", TemporaryReadError),
+                                  ("504 Gateway Timeout PRIVATE", TemporaryReadError),
                                   ("access denied PRIVATE", ReadError)]:
             for envelope in ("tool", "payload", "rpc"):
                 with self.subTest(message=message, envelope=envelope):

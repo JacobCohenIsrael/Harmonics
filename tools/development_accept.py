@@ -13,7 +13,7 @@ import board_monitor
 import development as dev
 import project
 import acceptance_checks
-from board_connections import ReadError, TemporaryReadError, require
+from board_connections import ReadError, require
 from board_job import BoardJob, decision_for
 from development_shift import Development, consume, grant_key
 from stage_flow import utc
@@ -58,6 +58,8 @@ def check_decision(plan, sample, gate, target):
 
 
 class Acceptance(Development):
+    author = None  # The member who must make the acceptance move. Earlier handoffs have none.
+
     @property
     def accepts(self):
         return acceptance_checks.of(self.p)
@@ -100,6 +102,12 @@ class Acceptance(Development):
         self.board.deliver(snap, sample)
         return sample, decision_for(sample, self.stop)
 
+    def before_move(self):
+        # Before acceptance, GitHub calls take a while. The connection's account can change meanwhile.
+        require(self.author is None or self.board.member() == self.author, "Board account changed")
+        super().before_move()
+        self.requested = True
+
     def accept(self, args):
         require(args.destination.casefold() not in {"done", *(x.casefold() for x in self.names)} and
                 args.stage_id not in self.stages.values() and
@@ -113,6 +121,7 @@ class Acceptance(Development):
             print(json.dumps(dict(preview=verified, digest=key, expires=self.p["expires"]), indent=2))
             return
         require(key == args.approve, "Approval does not match current handoff")
+        self.author = (self.s.get("delivery") or {}).get("author") or self.board.member()
         sample, plan = self.show_gate(verified, "approve")
         check_decision(plan, sample, self.route["gate"], args.destination)
         require(self.inspect(args) == verified, "Handoff changed before acceptance")
@@ -122,10 +131,14 @@ class Acceptance(Development):
         self.s["verdict"] = verified
         consume(self.j, "accept", key, args.approve)
         self.stages = {**self.stages, args.destination: args.stage_id}
+        self.requested = False
         try:
             BoardJob.move(self, args.destination)
-        except TemporaryReadError:
-            pass  # The move may have arrived. The read below settles it, and nothing sends it again.
+        except Exception:
+            # After the request it may have arrived, whatever the error says. The read below settles it,
+            # and nothing sends it again.
+            if not self.requested:
+                raise
         try:
             self.validate(args.destination)
         except ReadError as error:

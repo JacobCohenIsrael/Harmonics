@@ -80,7 +80,11 @@ class BoardJob:
 
     def move(self, target):
         # The permission is checked again between opening the connection and the one write.
-        self.board.move(self.ticket, self.stage_id(target), self.allowed)
+        self.board.move(self.ticket, self.stage_id(target), self.before_move)
+
+    def before_move(self):
+        """The last check before the one write."""
+        self.allowed()
 
     def find(self, snapshot):
         found = [t for t in snapshot["tickets"] if t["id"] == self.ticket]
